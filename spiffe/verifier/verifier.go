@@ -36,6 +36,7 @@ import (
 
 	api "github.com/policylabs/signer/api/v1"
 	"github.com/policylabs/signer/dsse"
+	"github.com/policylabs/signer/internal/certchain"
 	"github.com/policylabs/signer/options"
 )
 
@@ -284,16 +285,11 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		return nil, err
 	}
 
-	chain, err := extractChain(bndl)
+	chain, err := certchain.FromBundle(bndl)
 	if err != nil {
 		return nil, api.VerificationFailedError("extracting x509 chain from bundle", err)
 	}
 	leaf := chain[0]
-
-	intermediates := x509.NewCertPool()
-	for _, c := range chain[1:] {
-		intermediates.AddCert(c)
-	}
 
 	var (
 		chainTime          time.Time
@@ -314,13 +310,9 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		}
 	}
 
-	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots:         effective.TrustRoots,
-		Intermediates: intermediates,
-		// Accept any EKU — SPIRE SVIDs typically don't set a code-signing EKU.
-		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		CurrentTime: chainTime, // zero falls back to time.Now() inside x509.Verify
-	}); err != nil {
+	// Any EKU is accepted (SPIRE SVIDs typically don't set a code-signing
+	// one), and a zero chainTime validates at time.Now().
+	if err := certchain.Verify(chain, effective.TrustRoots, chainTime); err != nil {
 		return nil, api.VerificationFailedError("chain verification failed", err)
 	}
 
@@ -406,34 +398,7 @@ func (v *Verifier) effectiveOptions(opts *options.Verification) (VerifierOptions
 // succeeds + every timestamp fails to validate → error (fail closed
 // to avoid silent bypass).
 func (v *Verifier) chainValidationTime(bndl *sbundle.Bundle) (time.Time, []*root.Timestamp, error) {
-	signedTimestamps, err := bndl.Timestamps()
-	if err != nil {
-		return time.Time{}, nil, api.VerificationFailedError("reading bundle timestamps", err)
-	}
-	if len(signedTimestamps) == 0 {
-		return time.Time{}, nil, nil
-	}
-	tm, err := v.resolveTSAMaterial()
-	if err != nil {
-		return time.Time{}, nil, fmt.Errorf("loading TSA trust material: %w", err)
-	}
-	if tm == nil {
-		return time.Time{}, nil, nil
-	}
-	verified, _, err := verify.VerifySignedTimestamp(bndl, tm)
-	if err != nil {
-		return time.Time{}, nil, api.VerificationFailedError("validating bundle timestamps", err)
-	}
-	if len(verified) == 0 {
-		return time.Time{}, nil, api.VerificationFailedError("bundle has timestamps but none verified against the TSA trust material", nil)
-	}
-	earliest := verified[0].Time
-	for _, ts := range verified[1:] {
-		if ts.Time.Before(earliest) {
-			earliest = ts.Time
-		}
-	}
-	return earliest, verified, nil
+	return certchain.ValidationTime(bndl, v.resolveTSAMaterial)
 }
 
 func matchIdentity(opts VerifierOptions, id spiffeid.ID) error {
@@ -453,35 +418,6 @@ func matchIdentity(opts VerifierOptions, id spiffeid.ID) error {
 		)
 	}
 	return nil
-}
-
-// extractChain pulls the X.509 chain out of the bundle's VerificationMaterial.
-// Accepts either an X509CertificateChain (leaf + intermediates) or a single
-// Certificate (leaf only).
-func extractChain(bndl *sbundle.Bundle) ([]*x509.Certificate, error) {
-	vm := bndl.GetVerificationMaterial()
-	if vm == nil {
-		return nil, errors.New("bundle has no verification material")
-	}
-	if chain := vm.GetX509CertificateChain(); chain != nil && len(chain.GetCertificates()) > 0 {
-		out := make([]*x509.Certificate, 0, len(chain.GetCertificates()))
-		for i, c := range chain.GetCertificates() {
-			cert, err := x509.ParseCertificate(c.GetRawBytes())
-			if err != nil {
-				return nil, fmt.Errorf("parsing certificate %d: %w", i, err)
-			}
-			out = append(out, cert)
-		}
-		return out, nil
-	}
-	if leaf := vm.GetCertificate(); leaf != nil {
-		cert, err := x509.ParseCertificate(leaf.GetRawBytes())
-		if err != nil {
-			return nil, fmt.Errorf("parsing leaf certificate: %w", err)
-		}
-		return []*x509.Certificate{cert}, nil
-	}
-	return nil, errors.New("bundle verification material has no certificate")
 }
 
 // extractSpiffeID pulls the first spiffe:// URI SAN from the leaf.
