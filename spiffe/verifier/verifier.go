@@ -12,11 +12,6 @@ package verifier
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -35,7 +30,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	api "github.com/policylabs/signer/api/v1"
-	"github.com/policylabs/signer/dsse"
 	"github.com/policylabs/signer/internal/certchain"
 	"github.com/policylabs/signer/options"
 )
@@ -324,7 +318,7 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		return nil, api.VerificationFailedError("spiffe identity mismatch", err)
 	}
 
-	if err := verifyDSSESignature(bndl, leaf.PublicKey); err != nil {
+	if err := certchain.VerifySignature(bndl, leaf); err != nil {
 		return nil, api.VerificationFailedError("verifying dsse signature", err)
 	}
 
@@ -428,54 +422,6 @@ func extractSpiffeID(leaf *x509.Certificate) (spiffeid.ID, error) {
 		}
 	}
 	return spiffeid.ID{}, errors.New("leaf certificate has no spiffe:// URI SAN")
-}
-
-// verifyDSSESignature checks that at least one signature in the bundle's DSSE
-// envelope verifies against the given public key.
-func verifyDSSESignature(bndl *sbundle.Bundle, pub crypto.PublicKey) error {
-	env := bndl.GetDsseEnvelope()
-	if env == nil {
-		return errors.New("bundle has no DSSE envelope")
-	}
-	sigs := env.GetSignatures()
-	if len(sigs) == 0 {
-		return errors.New("DSSE envelope has no signatures")
-	}
-
-	pae := dsse.PAEEncode(env)
-
-	var lastErr error
-	for _, sig := range sigs {
-		if err := verifyWithKey(pub, pae, sig.GetSig()); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-	}
-	return fmt.Errorf("no signature verified against leaf key: %w", lastErr)
-}
-
-// verifyWithKey dispatches signature verification on the leaf public key
-// type. Mirrors the algorithm choices made by spiffe.svidKeypair.SignData.
-func verifyWithKey(pub crypto.PublicKey, msg, sig []byte) error {
-	switch k := pub.(type) {
-	case *ecdsa.PublicKey:
-		digest := sha256.Sum256(msg)
-		if !ecdsa.VerifyASN1(k, digest[:], sig) {
-			return errors.New("ecdsa verification failed")
-		}
-		return nil
-	case *rsa.PublicKey:
-		digest := sha256.Sum256(msg)
-		return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig)
-	case ed25519.PublicKey:
-		if !ed25519.Verify(k, msg, sig) {
-			return errors.New("ed25519 verification failed")
-		}
-		return nil
-	default:
-		return fmt.Errorf("unsupported leaf public key type: %T", pub)
-	}
 }
 
 // buildResult constructs a best-effort VerificationResult. Populates:
