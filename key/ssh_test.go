@@ -118,7 +118,12 @@ func TestParseSSHPublicKey_Errors(t *testing.T) {
 	require.NoError(t, err)
 	subject, err := ParseSSHPublicKey(readTestdata(t, "ssh-ed25519.pub"))
 	require.NoError(t, err)
-	cert := &ssh.Certificate{Key: subject.SSHPublicKey(), CertType: ssh.UserCert, ValidBefore: ssh.CertTimeInfinity}
+	cert := &ssh.Certificate{
+		Key:             subject.SSHPublicKey(),
+		CertType:        ssh.UserCert,
+		ValidPrincipals: []string{"test"},
+		ValidBefore:     ssh.CertTimeInfinity,
+	}
 	require.NoError(t, cert.SignCert(rand.Reader, ca))
 	_, err = ParseSSHPublicKey(ssh.MarshalAuthorizedKey(cert))
 	require.ErrorIs(t, err, sshsig.ErrCertificate)
