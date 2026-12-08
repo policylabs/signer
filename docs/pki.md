@@ -54,9 +54,11 @@ was to be timestamped is not handed out without its timestamp. A key
 that signs without a certificate gets no timestamp, as it has no expiry
 to outlive.
 
-The authority is the one of the first instance in the sigstore roots,
-the same that timestamps SPIFFE signatures. See
-[SPIFFE timestamping](spiffe-timestamping.md) for how it is chosen.
+The authority asked is the one of the first entry of the roots file
+that names any, the same that timestamps SPIFFE signatures. With the
+embedded roots that is the public sigstore authority. An organization
+that runs its own adds it to the roots file as an entry of its own,
+ahead of the others: see [A timestamp authority of your own](#a-timestamp-authority-of-your-own).
 
 ## Verifying
 
@@ -124,8 +126,66 @@ The last row is deliberate. A timestamp that cannot be validated is not
 ignored: the bundle claims a signing time, and the certificate is not
 assumed to be valid now in its place.
 
-Timestamps are validated against the timestamp authorities of the
-sigstore trusted root, fetched the first time a bundle carries one.
+Timestamps are validated with the timestamp authorities of every entry
+of the roots file, resolved the first time a bundle carries one. With
+the embedded roots those are sigstore's and GitHub's.
+
+## A timestamp authority of your own
+
+The roots file (`--sigstore-roots`) says which timestamp authorities are
+asked and trusted. An authority of the organization is an entry of kind
+`tsa`, with the URL to ask and the certificates to trust:
+
+```json
+{
+  "roots": [
+    {
+      "id": "example-tsa",
+      "kind": "tsa",
+      "signing-config": {
+        "mediaType": "application/vnd.dev.sigstore.signingconfig.v0.2+json",
+        "tsaUrls": [
+          {
+            "url": "https://tsa.example.com/api/v1/timestamp",
+            "majorApiVersion": 1,
+            "validFor": { "start": "2025-01-01T00:00:00Z" },
+            "operator": "example.com"
+          }
+        ],
+        "tsaConfig": { "selector": "ANY" }
+      },
+      "trusted-root": {
+        "mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+        "timestampAuthorities": [
+          {
+            "subject": { "organization": "Example Corp", "commonName": "Example TSA" },
+            "uri": "https://tsa.example.com/api/v1/timestamp",
+            "certChain": {
+              "certificates": [
+                { "rawBytes": "<base64 DER of the certificate that signs the timestamps>" },
+                { "rawBytes": "<base64 DER of its root>" }
+              ]
+            },
+            "validFor": { "start": "2025-01-01T00:00:00Z" }
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+The chain goes from the certificate that signs the timestamps to its
+root, which comes last. Give the whole chain: with the root alone, a
+timestamp only verifies if the authority put its signing certificate in
+it, which not every authority does.
+
+A file with this entry alone asks and trusts that authority and no
+other, and has no sigstore instance at all: the installation deals with
+the PKI and its timestamp authority, and nothing of sigstore's. Keeping
+the sigstore entries after it trusts their authorities too, and still
+asks the organization's, which comes first.
+[The roots file](roots-file.md) has the rules.
 
 ## What is not checked
 
@@ -134,5 +194,3 @@ sigstore trusted root, fetched the first time a bundle carries one.
   before it expired, afterwards too.
 - **Key usage.** Any extended key usage is accepted. A certificate
   issued for TLS verifies the same as one issued for code signing.
-- **The timestamp authority is not configurable on its own.** Signing
-  and verifying use the one of the sigstore roots.
