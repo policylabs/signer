@@ -306,7 +306,11 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 
 	// Any EKU is accepted (SPIRE SVIDs typically don't set a code-signing
 	// one), and a zero chainTime validates at time.Now().
-	if err := certchain.Verify(chain, effective.TrustRoots, chainTime); err != nil {
+	err = certchain.Verify(
+		effective.TrustRoots, leaf,
+		certchain.WithIntermediates(chain[1:]...), certchain.WithTime(chainTime),
+	)
+	if err != nil {
 		return nil, api.VerificationFailedError("chain verification failed", err)
 	}
 

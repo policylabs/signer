@@ -4,6 +4,7 @@
 package v1
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"slices"
@@ -106,4 +107,49 @@ func x509Check(id *IdentityX509) (func(*Identity) bool, bool) {
 		}
 		return sx.GetName() == name
 	}, true
+}
+
+// X509Names returns the names an X.509 identity may carry for a
+// certificate, each with its kind, in the order of the kinds and without
+// repeats.
+//
+// The names are the subject alternative names of the certificate: its
+// DNS names, in lowercase, as they compare without regard to case; its
+// email addresses, URIs and IP addresses as the certificate has them. A
+// certificate with none of them is named by the common name of its
+// subject, and one without that has no name.
+//
+// These are what the certificate says, not who signed: a name only
+// identifies a signer under the root its chain was validated to.
+func X509Names(leaf *x509.Certificate) []string {
+	if leaf == nil {
+		return nil
+	}
+	var names []string
+	add := func(kind, value string) {
+		if value == "" {
+			return
+		}
+		if name := kind + ":" + value; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, dns := range leaf.DNSNames {
+		add(X509NameDNS, strings.ToLower(dns))
+	}
+	for _, email := range leaf.EmailAddresses {
+		add(X509NameEmail, email)
+	}
+	for _, uri := range leaf.URIs {
+		if uri != nil {
+			add(X509NameURI, uri.String())
+		}
+	}
+	for _, ip := range leaf.IPAddresses {
+		add(X509NameIP, ip.String())
+	}
+	if len(names) == 0 {
+		add(X509NameCN, leaf.Subject.CommonName)
+	}
+	return names
 }

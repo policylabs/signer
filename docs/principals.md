@@ -223,12 +223,34 @@ root that is reissued or cross-signed with the same key.
 | `cn`     | The common name of the subject, when there are none of the above. |
 
 A certificate with several names yields one identity for each, all
-under the same root. The distinguished name of the subject is a record,
-not a name, and is not part of the principal.
+under the same root. DNS names are written in lowercase, as they compare
+without regard to case; the other names are written as the certificate
+has them. The distinguished name of the subject is a record, not a name,
+and is not part of the principal.
+
+The identities of a signer are only made from a chain as it is
+validated, and the root they name is one of the roots the verifier
+trusts, never a certificate the chain brought with it.
 
 The trust roots a verifier is configured with decide whether a chain
 validates at all. The principal then records which root it validated
 to, so a policy does not depend on what else the verifier trusts.
+
+A verifier may be configured to trust an intermediate, with or without
+the root above it. The signer is named under every trusted certificate
+its chain passes through, so a certificate issued by an intermediate
+that is trusted along with its root has two principals for each name:
+
+```text
+x509::sha256:<root key>::email:release@example.com
+x509::sha256:<intermediate key>::email:release@example.com
+```
+
+A policy that pins the root accepts what any authority under it issued;
+one that pins the intermediate, only what that authority issued. What a
+signer is called does not depend on how the file of trusted certificates
+was put together, and never on the certificates a signature brings with
+it: those help build the chain and name nobody.
 
 ## Spec — principal + matcher semantics
 

@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	sbundle "github.com/sigstore/sigstore-go/pkg/bundle"
@@ -21,6 +22,7 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 
 	api "github.com/policylabs/signer/api/v1"
+	"github.com/policylabs/signer/key"
 )
 
 // TSAMaterialLoader returns the trusted material used to validate the
@@ -100,23 +102,117 @@ func ValidationTime(bndl *sbundle.Bundle, loader TSAMaterialLoader) (time.Time, 
 	return earliest, verified, nil
 }
 
-// Verify builds the chain, leaf first, up to one of the roots, with
-// every certificate in it valid at the given time. The zero time means
-// the current time. Any extended key usage is accepted: what a leaf may
-// be used for is the caller's to judge.
-func Verify(chain []*x509.Certificate, roots *x509.CertPool, at time.Time) error {
-	if len(chain) == 0 {
-		return errors.New("certificate chain is empty")
+// Option adjusts how a chain is validated.
+type Option func(*verifyOptions)
+
+type verifyOptions struct {
+	intermediates []*x509.Certificate
+	at            time.Time
+}
+
+// WithIntermediates adds certificates the chain may be built through,
+// between the leaf and a root. They are not trusted: a chain still has
+// to end at one of the roots.
+func WithIntermediates(certs ...*x509.Certificate) Option {
+	return func(o *verifyOptions) {
+		o.intermediates = append(o.intermediates, certs...)
+	}
+}
+
+// WithTime sets the time every certificate of the chain has to be valid
+// at. Without it, or with the zero time, that is the current time.
+func WithTime(at time.Time) Option {
+	return func(o *verifyOptions) {
+		o.at = at
+	}
+}
+
+// Verify builds a chain up to one of the roots from the leaf, through
+// the intermediates given, with every certificate in it valid at the
+// time asked for. Any extended key usage is accepted: what a leaf may be
+// used for is the caller's to judge.
+func Verify(roots *x509.CertPool, leaf *x509.Certificate, opts ...Option) error {
+	_, err := verifiedChains(roots, leaf, opts)
+	return err
+}
+
+// X509Identities validates the leaf against the trusted certificates and
+// returns the X.509 identities of the signer it certifies: one for each
+// name of the leaf, under the fingerprint of the key of each trusted
+// certificate its chain passes through.
+//
+// The trusted certificates are the ones the verifier is configured with.
+// They need not be self-signed: an intermediate among them is trusted as
+// it is, without its root. When the chain of the leaf passes through
+// more than one of them (a root and an intermediate it issued, or the
+// two roots behind a cross-signed intermediate), the signer is named
+// under each, so that what it is called does not depend on which of them
+// the chain reaches first. A policy that pins the root accepts what any
+// authority under it issued; one that pins the intermediate, only what
+// that one issued.
+//
+// The identities only come out of a chain this call validated, and they
+// never name a certificate that is not among the trusted ones, such as
+// the intermediates or the root a signature brings with it.
+//
+// A leaf that does not validate is an error, and so is one that carries
+// no name or a trusted certificate whose key has no fingerprint.
+func X509Identities(trusted []*x509.Certificate, leaf *x509.Certificate, opts ...Option) ([]*api.IdentityX509, error) {
+	roots := x509.NewCertPool()
+	for _, c := range trusted {
+		roots.AddCert(c)
+	}
+	// A chain stops at the first trusted certificate it reaches. Offering
+	// the trusted certificates as intermediates too lets it go on through
+	// them to the others above.
+	verified, err := verifiedChains(roots, leaf, append(slices.Clone(opts), WithIntermediates(trusted...)))
+	if err != nil {
+		return nil, err
+	}
+	names := api.X509Names(leaf)
+	if len(names) == 0 {
+		return nil, errors.New("certificate carries no name: no subject alternative name and no common name")
+	}
+
+	var fingerprints []string
+	for _, c := range verified {
+		anchor := c[len(c)-1]
+		fingerprint := (&key.Public{Key: anchor.PublicKey}).Fingerprint()
+		if fingerprint == "" {
+			return nil, fmt.Errorf("trusted certificate has a public key that cannot be fingerprinted (%T)", anchor.PublicKey)
+		}
+		if !slices.Contains(fingerprints, fingerprint) {
+			fingerprints = append(fingerprints, fingerprint)
+		}
+	}
+
+	ids := make([]*api.IdentityX509, 0, len(fingerprints)*len(names))
+	for _, fingerprint := range fingerprints {
+		for _, name := range names {
+			ids = append(ids, &api.IdentityX509{Root: fingerprint, Name: name})
+		}
+	}
+	return ids, nil
+}
+
+// verifiedChains returns every way the leaf chains up to one of the
+// roots: each from the leaf to the root.
+func verifiedChains(roots *x509.CertPool, leaf *x509.Certificate, opts []Option) ([][]*x509.Certificate, error) {
+	if leaf == nil {
+		return nil, errors.New("no certificate to validate")
+	}
+	var o verifyOptions
+	for _, opt := range opts {
+		opt(&o)
 	}
 	intermediates := x509.NewCertPool()
-	for _, c := range chain[1:] {
+	for _, c := range o.intermediates {
 		intermediates.AddCert(c)
 	}
-	_, err := chain[0].Verify(x509.VerifyOptions{
+	return leaf.Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: intermediates,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		CurrentTime:   at,
+		CurrentTime:   o.at,
 	})
-	return err
 }

@@ -201,14 +201,20 @@ func TestVerify(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "empty chain",
+			name:    "no certificate",
 			roots:   c.roots(),
 			wantErr: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := Verify(tc.chain, tc.roots, tc.at)
+			var leaf *x509.Certificate
+			var opts []Option
+			if len(tc.chain) > 0 {
+				leaf = tc.chain[0]
+				opts = append(opts, WithIntermediates(tc.chain[1:]...))
+			}
+			err := Verify(tc.roots, leaf, append(opts, WithTime(tc.at))...)
 			if tc.wantErr {
 				require.Error(t, err)
 				return

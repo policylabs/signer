@@ -4,8 +4,17 @@
 package v1
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -192,4 +201,76 @@ func TestX509OuterMatchers(t *testing.T) {
 	require.False(t, sv.MatchesIdentity(expected(glob("x509.name", "dns:*"))))
 	require.False(t, sv.MatchesIdentity(expected(glob("x509.subject", "*"))))
 	require.False(t, sv.MatchesIdentity(expected(glob("spiffe.svid", "*"))))
+}
+
+// issueX509 creates a certificate from the template, signed by the
+// parent or by itself when there is none, and returns it with its key.
+func issueX509(t *testing.T, tpl, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tpl.SerialNumber = big.NewInt(time.Now().UnixNano())
+	tpl.NotBefore = time.Now().Add(-time.Minute)
+	tpl.NotAfter = time.Now().Add(time.Hour)
+	if parent == nil {
+		parent, parentKey = tpl, priv
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, parent, &priv.PublicKey, parentKey)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return cert, priv
+}
+
+func TestX509Names(t *testing.T) {
+	t.Parallel()
+	uri, err := url.Parse("https://ci.example.com/release")
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		leaf  *x509.Certificate
+		names []string
+	}{
+		"every kind of name, in the order of the kinds": {
+			leaf: &x509.Certificate{
+				Subject:        pkix.Name{CommonName: "ignored when there are names"},
+				IPAddresses:    []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("2001:db8::1")},
+				URIs:           []*url.URL{uri},
+				EmailAddresses: []string{"alice@example.com"},
+				DNSNames:       []string{"example.com", "www.example.com"},
+			},
+			names: []string{
+				"dns:example.com", "dns:www.example.com",
+				"email:alice@example.com",
+				"uri:https://ci.example.com/release",
+				"ip:192.0.2.1", "ip:2001:db8::1",
+			},
+		},
+		"dns names in lowercase, without repeats": {
+			leaf:  &x509.Certificate{DNSNames: []string{"Example.COM", "example.com"}},
+			names: []string{"dns:example.com"},
+		},
+		"an email address as the certificate has it": {
+			leaf:  &x509.Certificate{EmailAddresses: []string{"Alice@Example.com"}},
+			names: []string{"email:Alice@Example.com"},
+		},
+		"the common name when there is no other": {
+			leaf:  &x509.Certificate{Subject: pkix.Name{CommonName: "Example Corp Release Signing", Organization: []string{"Example Corp"}}},
+			names: []string{"cn:Example Corp Release Signing"},
+		},
+		"no name": {
+			leaf: &x509.Certificate{Subject: pkix.Name{Organization: []string{"Example Corp"}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leaf, _ := issueX509(t, tc.leaf, nil, nil)
+			names := X509Names(leaf)
+			require.Equal(t, tc.names, names)
+			for _, n := range names {
+				require.True(t, isX509Name(n), n)
+			}
+		})
+	}
+	require.Empty(t, X509Names(nil))
 }

@@ -409,10 +409,11 @@ these identities yet.
 
 | Field  | Meaning                                                                                              |
 | ------ | ---------------------------------------------------------------------------------------------------- |
-| `Root` | Fingerprint of the public key of the root the chain validated to. Long on signers; long or short on a policy. |
+| `Root` | Fingerprint of the public key of the certificate the chain validated to: a root, or an intermediate the verifier trusts. Long on signers; long or short on a policy. |
 | `Name` | One name of the certificate, as `<kind>:<name>`: `dns`, `email`, `uri`, `ip`, or `cn` for a certificate with no subject alternative name. |
 
-A certificate with several names yields one identity for each.
+A certificate with several names yields one identity for each, under
+every trusted certificate its chain passes through.
 [principals.md](principals.md#x509-principals) says why the root is
 named by its key.
 

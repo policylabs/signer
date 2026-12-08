@@ -529,11 +529,14 @@ func (x *IdentitySpiffe) GetPathMatch() *StringMatcher {
 // imitated, not by its distinguished name, which anyone can copy.
 type IdentityX509 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Fingerprint of the public key of the root certificate the chain
-	// of the signer was validated to: the SHA-256 of its
-	// SubjectPublicKeyInfo. Verified signers carry the long form
-	// ("sha256:" and 64 hex characters). An expected identity may also
-	// use the short form, its first 32 characters.
+	// Fingerprint of the public key of the certificate the chain of the
+	// signer was validated to: the SHA-256 of its SubjectPublicKeyInfo.
+	// That is a certificate the verifier trusts: a root, or an
+	// intermediate it is configured to trust. A signer whose chain
+	// passes through more than one of them has an identity under each.
+	// Verified signers carry the long form ("sha256:" and 64 hex
+	// characters). An expected identity may also use the short form, its
+	// first 32 characters.
 	Root string `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
 	// A name the certificate of the signer carries, as "<kind>:<value>".
 	// The kind is that of a subject alternative name (dns, email, uri,
