@@ -83,37 +83,11 @@ func (bs *DefaultSigner) BuildBundleOptions(opts *options.Signer, cp CredentialP
 	bundleOptions.CertificateProviderOptions = cpOpts
 
 	if opts.Timestamp {
-		signingConfig := opts.SigningConfig
-		if signingConfig == nil {
-			// Backends that don't carry a sigstore SigningConfig (notably
-			// SPIFFE) still need TSA URLs to satisfy the Timestamp toggle.
-			// Fall back to a TSA-only config synthesized from the embedded
-			// sigstore-roots. Fulcio / OIDC / Rekor URL slices are
-			// intentionally left empty so this fallback only contributes
-			// timestamping, never other sigstore endpoints.
-			sc, err := tsaOnlySigningConfig(opts.SigstoreRootsData)
-			if err != nil {
-				return nil, fmt.Errorf("synthesizing TSA-only signing config: %w", err)
-			}
-			signingConfig = sc
-		}
-		tsaURLs, err := root.SelectServices(
-			signingConfig.TimestampAuthorityURLs(),
-			signingConfig.TimestampAuthorityURLsConfig(), []uint32{1}, time.Now(),
-		)
+		authorities, err := TimestampAuthorities(opts.SigningConfig, opts.SigstoreRootsData)
 		if err != nil {
-			return nil, fmt.Errorf("fetching time stamp authority URLs: %w", err)
+			return nil, err
 		}
-
-		if len(tsaURLs) == 0 {
-			return nil, fmt.Errorf("no timestamp authority found in signing config")
-		}
-
-		for _, tsaURL := range tsaURLs {
-			bundleOptions.TimestampAuthorities = append(
-				bundleOptions.TimestampAuthorities, newTimestampAuthority(tsaURL.URL),
-			)
-		}
+		bundleOptions.TimestampAuthorities = authorities
 	}
 
 	if opts.AppendToRekor {
@@ -133,6 +107,41 @@ func (bs *DefaultSigner) BuildBundleOptions(opts *options.Signer, cp CredentialP
 	}
 
 	return &bundleOptions, nil
+}
+
+// TimestampAuthorities returns clients of the timestamp authorities to
+// ask for the timestamp of a signature: those the signing config
+// selects.
+//
+// Backends that carry no sigstore signing config (SPIFFE, keys) pass
+// nil and get the authorities of the first instance in the sigstore
+// roots. That fallback is a config of timestamp authorities alone: the
+// Fulcio, OIDC and Rekor endpoints are left out of it, so it only ever
+// contributes timestamping.
+func TimestampAuthorities(signingConfig *root.SigningConfig, rootsData []byte) ([]*sign.TimestampAuthority, error) {
+	if signingConfig == nil {
+		sc, err := tsaOnlySigningConfig(rootsData)
+		if err != nil {
+			return nil, fmt.Errorf("synthesizing TSA-only signing config: %w", err)
+		}
+		signingConfig = sc
+	}
+	tsaURLs, err := root.SelectServices(
+		signingConfig.TimestampAuthorityURLs(),
+		signingConfig.TimestampAuthorityURLsConfig(), []uint32{1}, time.Now(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("fetching time stamp authority URLs: %w", err)
+	}
+	if len(tsaURLs) == 0 {
+		return nil, fmt.Errorf("no timestamp authority found in signing config")
+	}
+
+	authorities := make([]*sign.TimestampAuthority, 0, len(tsaURLs))
+	for _, tsaURL := range tsaURLs {
+		authorities = append(authorities, newTimestampAuthority(tsaURL.URL))
+	}
+	return authorities, nil
 }
 
 // newTimestampAuthority returns a client of the timestamp authority at

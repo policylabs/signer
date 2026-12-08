@@ -175,7 +175,7 @@ contribute their flags to help text but are otherwise inert.
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--signing-backend`   | signing backend (`key`, `sigstore`, `spiffe`) | auto-detect (see below) |
-| `--signing-timestamp` | attach an RFC 3161 TSA-signed timestamp to the bundle (applies to sigstore and SPIFFE; ignored by the key backend). When bundled here, this replaces the per-backend `--sigstore-timestamp` and `--spiffe-timestamp` flags. See [SPIFFE timestamping](spiffe-timestamping.md). | `true` |
+| `--signing-timestamp` | attach an RFC 3161 TSA-signed timestamp to the bundle (applies to sigstore, SPIFFE and to the key backend when it signs with `--signing-cert`; a key signing without a certificate gets none). When bundled here, this replaces the per-backend `--sigstore-timestamp` and `--spiffe-timestamp` flags. See [SPIFFE timestamping](spiffe-timestamping.md). | `true` |
 
 **Auto-detection.** When `--signing-backend` is unset, the resolved
 backend is inferred from the populated child *flags*:

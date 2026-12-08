@@ -239,10 +239,55 @@ type keyBackend struct {
 	// chain is the configured certificate chain for keys[0], used when
 	// a bundle is requested and the call brings no chain of its own.
 	chain []*x509.Certificate
+
+	// timestamp says whether a bundle that carries a certificate chain
+	// gets a timestamp of its signature when the call does not say.
+	timestamp bool
+	// rootsData is the sigstore roots the timestamp authorities are
+	// read from.
+	rootsData []byte
+	// timestamper asks for the timestamps. Nil asks the timestamp
+	// authorities of the sigstore roots.
+	timestamper timestamper
 }
+
+// timestamper returns RFC 3161 timestamp responses for a signature.
+type timestamper func(ctx context.Context, signature []byte) ([][]byte, error)
 
 func newKeyBackend(ds dsse.Signer, keys []key.PrivateKeyProvider, chain []*x509.Certificate) *keyBackend {
 	return &keyBackend{dsseSigner: ds, keys: keys, chain: chain}
+}
+
+// withTimestamps sets whether the backend timestamps the bundles that
+// carry a certificate chain by default, and the sigstore roots that
+// name the timestamp authorities.
+func (b *keyBackend) withTimestamps(enabled bool, rootsData []byte) *keyBackend {
+	b.timestamp = enabled
+	b.rootsData = rootsData
+	return b
+}
+
+// requestTimestamps asks every timestamp authority of the sigstore
+// roots for a timestamp of the signature. One that fails fails the
+// signing: a signature that was to be timestamped is not handed out
+// without its timestamp.
+func (b *keyBackend) requestTimestamps(ctx context.Context, signature []byte) ([][]byte, error) {
+	if b.timestamper != nil {
+		return b.timestamper(ctx, signature)
+	}
+	authorities, err := bundle.TimestampAuthorities(nil, b.rootsData)
+	if err != nil {
+		return nil, err
+	}
+	responses := make([][]byte, 0, len(authorities))
+	for _, authority := range authorities {
+		response, err := authority.GetTimestamp(ctx, signature)
+		if err != nil {
+			return nil, err
+		}
+		responses = append(responses, response)
+	}
+	return responses, nil
 }
 
 func (b *keyBackend) Name() options.Backend { return options.BackendKey }
@@ -292,6 +337,17 @@ func (b *keyBackend) sign(payloadType string, data []byte, funcs ...options.Sign
 	}
 	wantBundle := so.Bundle || len(chain) > 0
 
+	// A timestamp goes with a certificate: it is what lets the
+	// signature verify after the certificate expires. A key has no
+	// expiry for it to outlive.
+	wantTimestamp := b.timestamp && len(chain) > 0
+	if so.Timestamp != nil {
+		if *so.Timestamp && len(chain) == 0 {
+			return nil, errors.New("a timestamp was asked for but the key has no certificate chain to go with it")
+		}
+		wantTimestamp = *so.Timestamp
+	}
+
 	// Check the bundle material before signing, so a bad chain is
 	// reported without doing the work.
 	var material *protobundle.VerificationMaterial
@@ -312,6 +368,24 @@ func (b *keyBackend) sign(payloadType string, data []byte, funcs ...options.Sign
 	}
 	if !wantBundle {
 		return &EnvelopeArtifact{Envelope: env}, nil
+	}
+	if wantTimestamp {
+		// The timestamp is of the signature of the key the certificate
+		// was issued to, which is the first.
+		responses, err := b.requestTimestamps(context.TODO(), env.GetSignatures()[0].GetSig())
+		if err != nil {
+			return nil, fmt.Errorf("timestamping signature: %w", err)
+		}
+		if len(responses) == 0 {
+			return nil, errors.New("timestamping signature: no timestamp was returned")
+		}
+		data := &protobundle.TimestampVerificationData{}
+		for _, response := range responses {
+			data.Rfc3161Timestamps = append(data.Rfc3161Timestamps, &protocommon.RFC3161SignedTimestamp{
+				SignedTimestamp: response,
+			})
+		}
+		material.TimestampVerificationData = data
 	}
 	return &BundleArtifact{Bundle: bundleFromEnvelope(env, material)}, nil
 }

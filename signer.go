@@ -161,7 +161,10 @@ func (s *Signer) resolveBackend(funcs []options.SignOptFn) (Backend, error) {
 		}
 	}
 	if len(so.Keys) > 0 {
-		return newKeyBackend(s.dsseSigner, so.Keys, nil), nil
+		// A key given for the call is timestamped only when the call
+		// asks: the Timestamp option of the signer speaks for the
+		// backend it is configured for.
+		return newKeyBackend(s.dsseSigner, so.Keys, nil).withTimestamps(false, s.Options.SigstoreRootsData), nil
 	}
 	return s.persistentBackend()
 }
@@ -199,7 +202,8 @@ func (s *Signer) persistentBackend() (Backend, error) {
 		if len(s.Options.Keys) == 0 {
 			return nil, errors.New("Signer.Options.Backend is BackendKey but Signer.Options.Keys is empty; configure keys or pass options.WithKey(...) per call")
 		}
-		s.persistent = newKeyBackend(s.dsseSigner, s.Options.Keys, s.Options.CertificateChain)
+		s.persistent = newKeyBackend(s.dsseSigner, s.Options.Keys, s.Options.CertificateChain).
+			withTimestamps(s.Options.Timestamp, s.Options.SigstoreRootsData)
 		return s.persistent, nil
 
 	default:
@@ -283,7 +287,7 @@ func (s *Signer) SignMessageToDSSE(data []byte, funcs ...options.SignOptFn) (*sd
 		return nil, errors.New("no signing keys; pass options.WithKey(...) or set Signer.Options.Backend=BackendKey + Signer.Options.Keys")
 	}
 
-	backend := newKeyBackend(s.dsseSigner, keys, nil)
+	backend := newKeyBackend(s.dsseSigner, keys, nil).withTimestamps(false, s.Options.SigstoreRootsData)
 	art, err := backend.SignMessage(data, funcs...)
 	if err != nil {
 		return nil, err
