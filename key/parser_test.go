@@ -105,3 +105,49 @@ func TestParsePublicKeyProvider(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+// The public half of an RSA key is written in a PKCS #1 block when it is
+// derived from a private, an SSH or a GPG key. The parser reads back
+// what the package writes.
+func TestParsePublicKeyRSAPKCS1(t *testing.T) {
+	t.Parallel()
+
+	t.Run("derived from a private key", func(t *testing.T) {
+		t.Parallel()
+		priv, err := NewGenerator().GenerateKeyPair(WithKeyType(RSA))
+		require.NoError(t, err)
+		pub, err := priv.PublicKey()
+		require.NoError(t, err)
+		require.Contains(t, pub.Data, "BEGIN RSA PUBLIC KEY")
+
+		parsed, err := NewParser().ParsePublicKey([]byte(pub.Data))
+		require.NoError(t, err)
+		require.Equal(t, RSA, parsed.Type)
+		require.Equal(t, pub.Fingerprint(), parsed.Fingerprint())
+
+		prov, err := NewParser().ParsePublicKeyProvider([]byte(pub.Data))
+		require.NoError(t, err)
+		fromProvider, err := prov.PublicKey()
+		require.NoError(t, err)
+		require.Equal(t, pub.Fingerprint(), fromProvider.Fingerprint())
+	})
+
+	t.Run("derived from an SSH key", func(t *testing.T) {
+		t.Parallel()
+		sshKey, err := ParseSSHPublicKey(readTestdata(t, "ssh-rsa.pub"))
+		require.NoError(t, err)
+		pub, err := sshKey.PublicKey()
+		require.NoError(t, err)
+		require.Contains(t, pub.Data, "BEGIN RSA PUBLIC KEY")
+
+		parsed, err := NewParser().ParsePublicKey([]byte(pub.Data))
+		require.NoError(t, err)
+		require.Equal(t, pub.Key, parsed.Key)
+	})
+
+	t.Run("a block that is not a key", func(t *testing.T) {
+		t.Parallel()
+		_, err := NewParser().ParsePublicKey([]byte("-----BEGIN RSA PUBLIC KEY-----\nAAAA\n-----END RSA PUBLIC KEY-----\n"))
+		require.Error(t, err)
+	})
+}

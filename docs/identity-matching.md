@@ -228,9 +228,9 @@ policies.
 
 | Field                       | Meaning                                                                                        |
 | --------------------------- | ---------------------------------------------------------------------------------------------- |
-| `Id`                        | Primary identifier (hash-derived hex id, GPG primary fingerprint, or SSH fingerprint).         |
+| `Id`                        | Fingerprint of the key: the one of its format for a GPG or SSH key, the hash of its standard encoding otherwise. See [Fingerprint forms](#fingerprint-forms). |
 | `Type`                      | Scheme string (e.g. `rsa`, `ecdsa-sha2-nistp256`, `ed25519`). Optional.                        |
-| `Data`                      | PEM public key / OpenPGP armored block / SSH public key line — used for normalization, never matched directly. |
+| `Data`                      | PEM public key / OpenPGP armored block / SSH public key line — used for normalization and to compute the forms of the fingerprint, never matched directly. |
 | `SigningFingerprint`        | GPG subkey fingerprint that produced the signature. Optional on policy; populated on signers. |
 | `IdMatch`                   | `StringMatcher` applied to `Id` **OR** `SigningFingerprint` (disjunction preserved).          |
 | `TypeMatch`                 | `StringMatcher` applied to `Type` — strict (always evaluated when set).                       |
@@ -242,30 +242,70 @@ policies.
 ### Normalization
 
 When a policy has `Data` but no `Id`, the matcher clones it and calls
-`Normalize()`, which parses the key material and fills in `Id` and
-`Type`. The caller's policy object isn't mutated.
+`Normalize()`, which parses the key material and fills in `Id`, with the
+fingerprint of the key, and `Type`. The caller's policy object isn't
+mutated. Such a policy is matched by any form of the fingerprint of its
+key, not just the one `Normalize()` writes.
 
 A policy with neither `Id` nor `IdMatch` nor `Data` can't match
 anything.
+
+### Fingerprint forms
+
+A key that has no fingerprint of its format (an RSA, ECDSA or Ed25519
+key in PEM) is named by the hash of its standard encoding, which is
+written in three forms. [principals.md](principals.md#key-fingerprints)
+defines them:
+
+| Form   | Example                                                                   |
+| ------ | ------------------------------------------------------------------------- |
+| Long   | `sha256:15d13a8e584c16142377ce611c33d6ffa1acda7989b3a18c5e9df96dc055f363` |
+| Short  | `15d13a8e584c16142377ce611c33d6ff`                                        |
+| Legacy | `d3461e2c09bc2553` (deprecated)                                           |
+
+A verified signer is reported with the long form, and a policy may name
+the key by any of the three:
+
+- A signer **answers to every form** of its fingerprint when it carries
+  its key in `Data`, which the signers a verification reports do. A
+  policy that pins a legacy id keeps matching.
+- A signer that carries **no key** answers to the id it has and, when
+  that is a long fingerprint, to the short one, which is the start of
+  it. Its legacy id cannot be computed.
+- A signer named by the fingerprint of an **SSH key** also answers to
+  the long and short fingerprints of the key under it, when it carries
+  the key: an SSH key is one key, whichever way it is written. It has no
+  legacy id.
+- A signer named by the fingerprint of a **GPG key** answers to that
+  alone. Its id names the primary key, where the key it carries is the
+  one that signed, which may be a subkey.
+
+The key in `Data` is only used when one of its fingerprints is the
+signer's `Id`.
 
 ### Matching rules
 
 String comparisons on legacy `Id` and `SigningFingerprint` are
 **case-insensitive** (hex fingerprints appear in both cases), with one
 exception: SSH fingerprints (`SHA256:…`) are base64, where case carries
-information, so when either side is one the comparison is **exact**.
-The `SHA256:` prefix is part of the comparison, and a fingerprint
-written with a lowercase prefix never matches.
+information, so the hash of one is compared **exactly**. The `SHA256:`
+label only names the algorithm and is accepted in any case. An id with
+the label and anything but a hash after it matches nothing and fails
+validation. [principals.md](principals.md#key-fingerprints) describes
+the forms an id takes and how they are told apart.
 `StringMatcher` case-insensitivity is opt-in via the
 `case_insensitive` flag.
 
 For each signer:
 
 1. **Id dimension** (required via `Id` or `IdMatch`):
-   - Legacy `Id`: must equal `signer.Id` or `signer.SigningFingerprint`
-     (case-insensitive; exact for SSH fingerprints).
-   - `IdMatch`: applied against `signer.Id` or `signer.SigningFingerprint`;
-     accepts if either passes (preserves the disjunction semantic).
+   - Legacy `Id`: must equal `signer.SigningFingerprint` or one of the
+     forms of `signer.Id` (case-insensitive; exact for SSH
+     fingerprints).
+   - `IdMatch`: applied against `signer.SigningFingerprint` and every
+     form of `signer.Id`; accepts if any passes (preserves the
+     disjunction semantic). A loose pattern has more strings to match
+     than the id it was written for.
 2. **Type** (optional):
    - Legacy `Type`: narrows only when **both** sides are non-empty.
    - `TypeMatch`: strict — when set, the signer's type must satisfy
@@ -295,7 +335,8 @@ prefix).
 A signer that used an SSH key has the fingerprint of the key as its
 `Id`, written the way OpenSSH prints it (`SHA256:` and the base64 of the
 hash), and the scheme of the underlying key as its `Type`. It has no
-`SigningFingerprint`.
+`SigningFingerprint`. It also answers to the long and short fingerprints
+of the key under it (see [Fingerprint forms](#fingerprint-forms)).
 
 A policy names the key by that fingerprint, or carries the line of the
 `.pub` file in `Data` and lets normalization derive it:

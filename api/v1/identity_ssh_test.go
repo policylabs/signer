@@ -16,6 +16,9 @@ const (
 	// The ed25519 SSH key fixture of the key package.
 	sshTestKey         = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICHIc/Qxgy2hOWMpP4qUdEZpc11c1KpEda8EVnXiRQJg test@example.com"
 	sshTestFingerprint = "SHA256:nzPv/9uwC5nIic8SUw3EYVUOPycf1vDtFcpSar/D7QU"
+
+	// The algorithm label of an SSH fingerprint, the way OpenSSH writes it.
+	sshFingerprintPrefix = "SHA256:"
 )
 
 // sshTestFingerprintOtherCase is the test fingerprint with the case of
@@ -80,7 +83,7 @@ func TestMatchesKeyIdentitySSH(t *testing.T) {
 		"key data":                    {&IdentityKey{Data: sshTestKey}, true},
 		"key data without comment":    {&IdentityKey{Data: strings.Join(strings.Fields(sshTestKey)[:2], " ")}, true},
 		"fingerprint in another case": {&IdentityKey{Id: sshTestFingerprintOtherCase}, false},
-		"lowercase prefix":            {&IdentityKey{Id: "sha256:" + strings.TrimPrefix(sshTestFingerprint, sshFingerprintPrefix)}, false},
+		"lowercase label":             {&IdentityKey{Id: "sha256:" + strings.TrimPrefix(sshTestFingerprint, sshFingerprintPrefix)}, true},
 		"all lowercase":               {&IdentityKey{Id: strings.ToLower(sshTestFingerprint)}, false},
 		"fingerprint without prefix":  {&IdentityKey{Id: strings.TrimPrefix(sshTestFingerprint, sshFingerprintPrefix)}, false},
 		"another fingerprint":         {&IdentityKey{Id: "SHA256:KTrCAHHGUSCkNjanR0t4ojOiHQ4qZIQM6mkwX64b2KY"}, false},
@@ -110,15 +113,28 @@ func TestKeyIDsEqual(t *testing.T) {
 		{"1234abcd", "1234abce", false},
 		{"", "", true},
 
-		// SSH fingerprints are exact, whichever side carries one.
+		// The hash of an SSH fingerprint is exact, whichever side
+		// carries one. Its label only names the algorithm.
 		{sshTestFingerprint, sshTestFingerprint, true},
 		{sshTestFingerprint, sshTestFingerprintOtherCase, false},
 		{sshTestFingerprintOtherCase, sshTestFingerprint, false},
+		{sshTestFingerprint, "sha256:" + strings.TrimPrefix(sshTestFingerprint, sshFingerprintPrefix), true},
+		{sshTestFingerprint, strings.TrimPrefix(sshTestFingerprint, sshFingerprintPrefix), false},
+
+		// A long fingerprint is hexadecimal: case does not matter, in
+		// the label or in the hash.
+		{longTestFingerprint, longTestFingerprint, true},
+		{longTestFingerprint, strings.ToUpper(longTestFingerprint), true},
+		{longTestFingerprint, strings.TrimPrefix(longTestFingerprint, "sha256:"), false},
+		{longTestFingerprint, sshTestFingerprint, false},
+
+		// A label followed by anything but a hash equals nothing, not
+		// even itself.
+		{"SHA256:abc", "SHA256:abc", false},
 		{"SHA256:abc", "SHA256:ABC", false},
 		{"SHA256:abc", "sha256:abc", false},
-		{"sha256:abc", "sha256:ABC", false},
-		{"SHA256:abc", "sha256:ABC", false},
 		{"SHA256:", "sha256:", false},
+		{"SHA256:", "", false},
 
 		// The signing fingerprint of a GPG key is no SSH fingerprint.
 		{"SHA256", "sha256", true},

@@ -11,6 +11,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -53,7 +54,8 @@ const (
 	EcdsaSha384nistP384 Scheme = "ecdsa-sha384-nistp384"
 	Ed25519             Scheme = "ed25519"
 
-	pemTypePublicKey = "PUBLIC KEY"
+	pemTypePublicKey    = "PUBLIC KEY"
+	pemTypeRSAPublicKey = "RSA PUBLIC KEY"
 )
 
 // Public key abstracts a public key data and all its features required to
@@ -98,7 +100,72 @@ type Public struct {
 	overrideID string
 }
 
-// ID computes a key id by hashing the key data and triming it to the first bytes
+// fingerprintLabel names the hash algorithm of a long fingerprint. The
+// algorithm also says how long the fingerprint is.
+const fingerprintLabel = "sha256:"
+
+// shortFingerprintLen is the length of a short fingerprint: the first
+// characters of the long one, 128 bits of it.
+const shortFingerprintLen = 32
+
+// Fingerprint returns the fingerprint that names the key.
+//
+// A key whose format defines a fingerprint keeps it: an SSH key has the
+// one OpenSSH prints, a GPG key the fingerprint of its primary key. Any
+// other key has the SHA-256 of its SubjectPublicKeyInfo in DER, the
+// standard encoding of a public key, written "sha256:" and the hash in
+// hexadecimal. It is what
+//
+//	openssl pkey -pubin -in key.pub -outform der | sha256sum
+//
+// computes. A key that cannot be encoded has no fingerprint.
+func (p *Public) Fingerprint() string {
+	if p.overrideID != "" {
+		return p.overrideID
+	}
+	hash := p.spkiHash()
+	if hash == "" {
+		return ""
+	}
+	return fingerprintLabel + hash
+}
+
+// ShortFingerprint returns the short form of the fingerprint: the first
+// 32 characters of the hash, without the algorithm. Only fingerprints
+// computed from the standard encoding of the key have one; an SSH or a
+// GPG key, which is named by the fingerprint of its format, does not.
+func (p *Public) ShortFingerprint() string {
+	if p.overrideID != "" {
+		return ""
+	}
+	hash := p.spkiHash()
+	if hash == "" {
+		return ""
+	}
+	return hash[:shortFingerprintLen]
+}
+
+// spkiHash returns the SHA-256 of the SubjectPublicKeyInfo of the key in
+// hexadecimal, or an empty string when the key cannot be encoded.
+func (p *Public) spkiHash() string {
+	if p.Key == nil {
+		return ""
+	}
+	der, err := x509.MarshalPKIXPublicKey(p.Key)
+	if err != nil {
+		return ""
+	}
+	hash := sha256.Sum256(der)
+	return hex.EncodeToString(hash[:])
+}
+
+// ID returns the legacy id of the key: the first 8 bytes of a SHA-256
+// over the bare numbers of the key, in hexadecimal. Keys that have a
+// fingerprint of their format (SSH, GPG) return that instead.
+//
+// The legacy id is too short to pin a key and does not say what kind of
+// key it names; Fingerprint is what names a key. The id is still
+// computed because policies pin it.
 func (p *Public) ID() string {
 	if p.overrideID != "" {
 		return p.overrideID

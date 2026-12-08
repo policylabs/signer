@@ -264,7 +264,16 @@ func parseKeyBytes(pubKeyData []byte) (*Public, error) {
 		return nil, errors.New("unable to decode key from data")
 	}
 
-	pub, err := x509.ParsePKIXPublicKey(blk.Bytes)
+	// An RSA key may come in its own PKCS #1 block. It is what the public
+	// half of an RSA key is written as when derived from a private, an SSH
+	// or a GPG key.
+	var pub crypto.PublicKey
+	var err error
+	if blk.Type == pemTypeRSAPublicKey {
+		pub, err = x509.ParsePKCS1PublicKey(blk.Bytes)
+	} else {
+		pub, err = x509.ParsePKIXPublicKey(blk.Bytes)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parsing public key from PEM data: %w", err)
 	}

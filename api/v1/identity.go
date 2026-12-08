@@ -655,6 +655,12 @@ func validateKey(k *IdentityKey) []error {
 	if k.GetId() == "" && k.GetData() == "" && k.GetIdMatch() == nil {
 		errs = append(errs, errors.New("key identity requires id, data, or id_match"))
 	}
+	if classifyKeyID(strings.TrimSpace(k.GetId())) == keyIDMalformed {
+		errs = append(errs, fmt.Errorf("id %q is not a sha256 fingerprint", k.GetId()))
+	}
+	if classifyKeyID(strings.TrimSpace(k.GetSigningFingerprint())) == keyIDMalformed {
+		errs = append(errs, fmt.Errorf("signing_fingerprint %q is not a sha256 fingerprint", k.GetSigningFingerprint()))
+	}
 	if m := k.GetIdMatch(); m != nil {
 		if err := validateStringMatcher(m); err != nil {
 			errs = append(errs, fmt.Errorf("id_match: %w", err))
@@ -795,17 +801,19 @@ func IdentitySpiffeFromCert(leaf *x509.Certificate) (*IdentitySpiffe, error) {
 }
 
 // IdentityKeyFromPublic builds an IdentityKey from a verified *key.Public.
-// It copies the key Id, Scheme (as Type) and — critically for GPG — the
-// SigningKeyFingerprint populated during verification, so the resulting
-// IdentityKey names the actual signing (sub)key rather than just the
-// primary/identity key.
+// It copies the key Id, Scheme (as Type), the key itself (as Data, which
+// lets an expected identity name the key by any form of its fingerprint)
+// and — critically for GPG — the SigningKeyFingerprint populated during
+// verification, so the resulting IdentityKey names the actual signing
+// (sub)key rather than just the primary/identity key.
 func IdentityKeyFromPublic(pub *key.Public) *IdentityKey {
 	if pub == nil {
 		return nil
 	}
 	return &IdentityKey{
-		Id:                 pub.ID(),
+		Id:                 pub.Fingerprint(),
 		Type:               string(pub.Scheme),
+		Data:               pub.Data,
 		SigningFingerprint: pub.SigningKeyFingerprint,
 	}
 }
@@ -833,7 +841,7 @@ func (ik *IdentityKey) Normalize() error {
 	}
 
 	if ik.GetId() == "" {
-		ik.Id = pub.ID()
+		ik.Id = pub.Fingerprint()
 	}
 
 	return nil
