@@ -27,7 +27,7 @@ policy chose to verify them.
 | Variant    | Principal format                                  | Example                                       |
 | ---------- | ------------------------------------------------- | --------------------------------------------- |
 | `Sigstore` | `sigstore::<issuer>::<identity>`                  | `sigstore::https://accounts.google.com::user@example.com` |
-| `Key`      | `key::<type>::<id>`                               | `key::rsa::1234abcdef…`                       |
+| `Key`      | `key::<type>::<id>`                               | `key::ed25519::sha256:15d13a8e…`              |
 | `Ref`      | `ref:<id>`                                        | `ref:shared-prod-signer`                      |
 | `Spiffe`   | `<svid>` — the SPIFFE URI itself                  | `spiffe://prod.example.org/workload/api`      |
 
@@ -60,9 +60,9 @@ _, err := api.NewIdentityFromPrincipal("sigstore(regexp)::https://.*::.*@example
   parsed identity has only `Id` and `Type` populated; `Data` is *not*
   encoded in a principal. `IdentityKey.Normalize()` is **not** called
   automatically — if a caller wants `Id`/`Type` derived from `Data`,
-  they invoke it explicitly. For SSH keys the id is the fingerprint of
-  the key (`key::ed25519::SHA256:nzPv/9uw…`); its case is significant
-  and is kept as written.
+  they invoke it explicitly. The id is a fingerprint of the key, in one
+  of the forms [Key fingerprints](#key-fingerprints) describes, and is
+  kept as written.
 
 - **Ref.** A single colon (`ref:<id>`), not the double `::`. References
   are placeholders — the calling layer must resolve them to a concrete
@@ -73,6 +73,102 @@ _, err := api.NewIdentityFromPrincipal("sigstore(regexp)::https://.*::.*@example
   is dispatch-able by prefix. The trust roots
   (`IdentitySpiffe.TrustRoots`) are verifier configuration, not part of
   the signer's identity, so they are never encoded.
+
+## Key fingerprints
+
+The `<id>` of a key principal is a fingerprint of the public key. Which
+fingerprint depends on where the key comes from.
+
+### Native fingerprints come first
+
+When the format a key is written in defines a fingerprint, that
+fingerprint is the id. It is the one the format's own tools print, so a
+person can check an id against a key without this library:
+
+| Key                    | Id                                                        | Printed by          |
+| ---------------------- | --------------------------------------------------------- | ------------------- |
+| SSH key                | `SHA256:` and the unpadded base64 of the hash             | `ssh-keygen -l`     |
+| GPG key                | the fingerprint of the primary key, in hexadecimal        | `gpg --fingerprint` |
+
+```text
+key::ed25519::SHA256:nzPv/9uwC5nIic8SUw3EYVUOPycf1vDtFcpSar/D7QU
+key::ecdsa-sha2-nistp256::C4DA273F92740E20146741F06F64FADA953783D1
+```
+
+### Every other key: the hash of its standard encoding
+
+A key with no native fingerprint (an RSA, ECDSA or Ed25519 public key in
+PEM) is fingerprinted by hashing its `SubjectPublicKeyInfo` in DER: the
+standard encoding of a public key, the bytes inside a
+`-----BEGIN PUBLIC KEY-----` block. It holds the kind of key and its
+parameters next to the key itself, so keys of different kinds never
+share a fingerprint, and anyone can compute it:
+
+```
+$ openssl pkey -pubin -in key.pub -outform der | sha256sum
+15d13a8e584c16142377ce611c33d6ffa1acda7989b3a18c5e9df96dc055f363  -
+```
+
+The fingerprint is written in one of three forms:
+
+| Form   | Written as                         | What it is                                         |
+| ------ | ---------------------------------- | -------------------------------------------------- |
+| Long   | `sha256:` and 64 hex characters    | The whole hash, with the algorithm that made it.   |
+| Short  | 32 hex characters                  | The first 32 characters of the long SHA-256 form.  |
+| Legacy | 16 hex characters                  | The id older versions computed. **Deprecated.**    |
+
+```text
+key::ed25519::sha256:15d13a8e584c16142377ce611c33d6ffa1acda7989b3a18c5e9df96dc055f363
+key::ed25519::15d13a8e584c16142377ce611c33d6ff
+key::ed25519::d3461e2c09bc2553
+```
+
+- **Long** is the canonical form: a verified signer is reported with it.
+  The label names the hash algorithm and with it the length of what
+  follows. `sha256` is the only algorithm today.
+- **Short** has no label and is always SHA-256. Its 128 bits are enough
+  to pin a key, so it can be used wherever the long form can. Prefer the
+  long form in anything published: it says how it was computed.
+- **Legacy** is not a prefix of the other two. It is the first 8 bytes of
+  a SHA-256 over the bare numbers of the key (the RSA modulus, the ECDSA
+  coordinates, the Ed25519 key), without the kind of key. At 64 bits it
+  is too short to pin a key against someone set on forging a match, so
+  it is still accepted, to keep existing policies working, but should be
+  replaced with one of the other two.
+
+An expected identity may name a key in any of the three forms. The
+verifier holds the key, computes all three and matches the one the
+expectation uses.
+
+### Telling the forms apart
+
+Nothing in a principal says which kind of fingerprint its id is. The
+shape of the id does:
+
+| Shape                                      | Fingerprint          | Compared                          |
+| ------------------------------------------ | -------------------- | --------------------------------- |
+| `sha256:` and 64 hex characters            | Long                 | Without regard to case            |
+| `sha256:` and 43 base64 characters         | SSH                  | Exactly, the label in any case    |
+| 40 hex characters                          | GPG                  | Without regard to case            |
+| 32 hex characters                          | Short                | Without regard to case            |
+| 16 hex characters                          | Legacy               | Without regard to case            |
+
+The label only names the algorithm, so its case does not matter:
+`SHA256:` and `sha256:` are the same label. What follows it tells an SSH
+fingerprint from a long one, as the same hash is 43 characters in
+base64 and 64 in hexadecimal. A labelled id of any other length is
+malformed and matches nothing. An id with no label and none of these
+shapes is compared as written, without regard to case. On output each
+keeps its usual spelling:
+`SHA256:` for SSH, the way OpenSSH prints it, and `sha256:` for the long
+form.
+
+The two hash different bytes. An SSH fingerprint is the hash of the key
+in SSH's own encoding, a long fingerprint the hash of its standard
+encoding, so one key has two unrelated fingerprints: the test key above
+is `SHA256:nzPv/9uw…` as an SSH key and `sha256:15d13a8e…` as a PEM one.
+A signer is reported with the fingerprint of the format its key was
+loaded in.
 
 ## Spec — principal + matcher semantics
 
