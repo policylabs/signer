@@ -105,6 +105,7 @@ func DefaultKeysSign() *KeysSign {
 func (k *KeysSign) Config() *command.OptionsSetConfig {
 	if k.config == nil {
 		k.config = &command.OptionsSetConfig{
+			Group: groupKeys,
 			Flags: map[string]command.FlagConfig{
 				flagSigningKey: {
 					Short: "K",
@@ -114,14 +115,17 @@ func (k *KeysSign) Config() *command.OptionsSetConfig {
 				flagSigningKeyPassphraseEnv: {
 					Long: flagSigningKeyPassphraseEnv,
 					Help: "envvar to read the signing key passphrase from",
+					Tier: command.TierAdvanced,
 				},
 				flagSigningSSHNamespace: {
 					Long: flagSigningSSHNamespace,
 					Help: "namespace of the signatures made with SSH signing keys",
+					Tier: command.TierAdvanced,
 				},
 				flagSigningSSHAgentKey: {
 					Long: flagSigningSSHAgentKey,
 					Help: "signing key held by the SSH agent: path to its public key file or its SHA256 fingerprint",
+					Tier: command.TierAdvanced,
 				},
 				flagSigningCert: {
 					Long: flagSigningCert,
@@ -130,6 +134,7 @@ func (k *KeysSign) Config() *command.OptionsSetConfig {
 				flagSigningCertChain: {
 					Long: flagSigningCertChain,
 					Help: "path to PEM intermediate certificates of the signing certificate (repeatable)",
+					Tier: command.TierAdvanced,
 				},
 			},
 		}
@@ -178,6 +183,7 @@ func (k *KeysSign) AddFlags(cmd *cobra.Command) {
 		k.CertificateChainPaths,
 		cfg.HelpText(flagSigningCertChain),
 	)
+	cfg.MarkFlags(cmd)
 }
 
 // Validate checks that every configured signing-key path exists. It

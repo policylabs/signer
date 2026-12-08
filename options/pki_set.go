@@ -53,6 +53,7 @@ func DefaultPKIVerifySet(flagPrefix string) *PKIVerifySet {
 func (s *PKIVerifySet) Config() *command.OptionsSetConfig {
 	if s.config == nil {
 		s.config = &command.OptionsSetConfig{
+			Group: groupPKI,
 			Flags: map[string]command.FlagConfig{
 				flagPKITrustedCerts: {
 					Long: flagPKITrustedCerts,
@@ -61,6 +62,7 @@ func (s *PKIVerifySet) Config() *command.OptionsSetConfig {
 				flagPKIRequireTimestamp: {
 					Long: flagPKIRequireTimestamp,
 					Help: "refuse signatures made with a PKI certificate that carry no trusted timestamp",
+					Tier: command.TierAdvanced,
 				},
 			},
 		}
@@ -80,6 +82,7 @@ func (s *PKIVerifySet) AddFlags(cmd *cobra.Command) {
 		&s.RequireTimestamp, cfg.LongFlag(flagPKIRequireTimestamp),
 		s.RequireTimestamp, cfg.HelpText(flagPKIRequireTimestamp),
 	)
+	cfg.MarkFlags(cmd)
 }
 
 // Active reports whether the user configured PKI verification: trusted

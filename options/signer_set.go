@@ -97,6 +97,7 @@ func DefaultSignerSet() *SignerSet {
 func (s *SignerSet) Config() *command.OptionsSetConfig {
 	if s.config == nil {
 		s.config = &command.OptionsSetConfig{
+			Group: groupSigning,
 			Flags: map[string]command.FlagConfig{
 				flagSigningBackend: {
 					Long: flagSigningBackend,
@@ -106,6 +107,7 @@ func (s *SignerSet) Config() *command.OptionsSetConfig {
 				flagSigningTimestamp: {
 					Long: flagSigningTimestamp,
 					Help: "Add an RFC 3161 TSA-signed timestamp (sigstore, SPIFFE and keys signing with a certificate)",
+					Tier: command.TierAdvanced,
 				},
 			},
 		}
@@ -131,6 +133,7 @@ func (s *SignerSet) AddFlags(cmd *cobra.Command) {
 		s.Timestamp,
 		cfg.HelpText(flagSigningTimestamp),
 	)
+	cfg.MarkFlags(cmd)
 	if s.Keys != nil {
 		s.Keys.AddFlags(cmd)
 	}

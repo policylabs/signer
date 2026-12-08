@@ -51,6 +51,8 @@ func DefaultSpiffeCommon() *SpiffeCommon { return &SpiffeCommon{} }
 func (c *SpiffeCommon) Config() *command.OptionsSetConfig {
 	if c.config == nil {
 		c.config = &command.OptionsSetConfig{
+			Group: groupSpiffe,
+			Tier:  command.TierAdvanced,
 			Flags: map[string]command.FlagConfig{
 				"trust-domain": {
 					Long: "trust-domain",
@@ -71,6 +73,7 @@ func (c *SpiffeCommon) AddFlags(cmd *cobra.Command) {
 		c.TrustDomain,
 		cfg.HelpText("trust-domain"),
 	)
+	cfg.MarkFlags(cmd)
 }
 
 // Validate checks that the trust-domain string parses (when set).
@@ -142,6 +145,8 @@ func DefaultSpiffeSign(common *SpiffeCommon) *SpiffeSign {
 func (s *SpiffeSign) Config() *command.OptionsSetConfig {
 	if s.config == nil {
 		s.config = &command.OptionsSetConfig{
+			Group: groupSpiffe,
+			Tier:  command.TierAdvanced,
 			Flags: map[string]command.FlagConfig{
 				"socket": {
 					Long: "socket",
@@ -178,6 +183,7 @@ func (s *SpiffeSign) AddFlags(cmd *cobra.Command) {
 			cfg.HelpText(flagTimestamp),
 		)
 	}
+	cfg.MarkFlags(cmd)
 }
 
 // EffectiveSocketPath returns the explicit SocketPath when set, or
@@ -276,6 +282,8 @@ func DefaultSpiffeVerify(common *SpiffeCommon) *SpiffeVerify {
 func (v *SpiffeVerify) Config() *command.OptionsSetConfig {
 	if v.config == nil {
 		v.config = &command.OptionsSetConfig{
+			Group: groupSpiffe,
+			Tier:  command.TierAdvanced,
 			Flags: map[string]command.FlagConfig{
 				"trust-bundle": {
 					Long: "trust-bundle",
@@ -308,6 +316,7 @@ func (v *SpiffeVerify) AddFlags(cmd *cobra.Command) {
 	pf.StringVar(&v.Path, cfg.LongFlag("path"), v.Path, cfg.HelpText("path"))
 	pf.StringVar(&v.PathRegex, cfg.LongFlag("path-regex"), v.PathRegex, cfg.HelpText("path-regex"))
 	pf.BoolVar(&v.SkipSVIDValidity, cfg.LongFlag("skip-svid-validity"), v.SkipSVIDValidity, cfg.HelpText("skip-svid-validity"))
+	cfg.MarkFlags(cmd)
 }
 
 // EffectiveTrustBundlePath returns the explicit TrustBundlePath when

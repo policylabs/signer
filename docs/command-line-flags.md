@@ -95,8 +95,11 @@ The default constructor namespaces every flag under `sigstore-`. Pass
 | `--sigstore-disable-sts`        | skip the STS token exchange |
 | `--sigstore-sts-providers`      | STS providers to get ambient credentials from, in the order to try them (`actions`, `gitlab`, `gcp`; default: all, in that order). No other provider is consulted. Cannot be combined with `--sigstore-disable-sts` |
 
-The OIDC flags are hidden by default (the embedded defaults work for
-the public sigstore instance); flip `HideOIDCOptions` to surface them.
+The OIDC flags are advanced, as most of the set: the embedded defaults
+work for the public sigstore instance. A program with the tiered help
+shows them with `--help-all` or `--help-all=sigstore`; see
+[Keeping the help short](#keeping-the-help-short). `HideOIDCOptions`,
+which takes them out of every help, is off by default and deprecated.
 
 `BuildSigner()` resolves the chosen instance from the roots file and
 returns an `*options.Signer` ready for `Backend = BackendSigstore`.
@@ -202,6 +205,39 @@ flags. `Validate` and `ApplyToVerifier` consult only the children
 that are `Active()`. A user verifying a sigstore-only bundle leaves
 `--key`, `--spiffe-trust-bundle` and `--pki-trusted-certs` unset and
 gets no errors.
+
+## Keeping the help short
+
+The sets add up to a long `--help`. Each flag says how often it is
+needed, and a program that installs the tiered help of the command
+package shows the common ones only:
+
+```go
+command.InstallTieredHelp(rootCmd)
+```
+
+The help then ends with a note that counts the flags it left out by
+group. `--help-all` shows every flag and `--help-all=<group>` those of
+one group. A flag left out of the help works as any other. A program
+that does not install it prints every flag, as before.
+
+| Group      | Shown in the short help | Left out |
+| ---------- | ----------------------- | -------- |
+| `signing`  | `--signing-backend` | `--signing-timestamp` |
+| `keys`     | `--signing-key`, `--signing-cert` | `--signing-key-passphrase-env`, `--signing-ssh-namespace`, `--signing-ssh-agent-key`, `--signing-cert-chain` |
+| `sigstore` | `--sigstore-instance` | every other `--sigstore-*` flag |
+| `spiffe`   | none | every `--spiffe-*` flag |
+| `pki`      | `--pki-trusted-certs` | `--pki-require-timestamp` |
+
+`--key`, the verification key flag, comes from the command package and
+is always shown. A set built with another prefix, or with none, keeps
+its group. The program has the last word: `command.Promote` and
+`command.Demote` move a flag of a command from one tier to the other.
+
+```go
+// A program whose users sign with certificates from an intermediate:
+command.Promote(signCmd, "signing-cert-chain")
+```
 
 ## Example
 
