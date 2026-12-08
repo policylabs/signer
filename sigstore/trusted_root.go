@@ -136,6 +136,12 @@ func (i *Instance) TrustedRoot(opts ...TrustedRootOptFn) (*root.TrustedRoot, err
 
 // resolveTrustedRoot implements steps 2-4 of the resolution order for an instance.
 func (i *Instance) resolveTrustedRoot(o *trustedRootOptions) (*root.TrustedRoot, error) {
+	// An entry that carries its trusted root has no other: it is not
+	// refreshed, and no embed or TUF repository stands in for it.
+	if i.InlineTrustedRoot != nil {
+		return i.InlineTrustedRoot, nil
+	}
+
 	// Load and keep the parsed embedded root so it can serve both as the
 	// trust root when fresh and as fallback when TUF fails.
 	var embedded *root.TrustedRoot

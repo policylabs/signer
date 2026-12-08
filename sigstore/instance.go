@@ -23,6 +23,16 @@ type Instance struct {
 	// (roots/<id>.json and roots/<id>.trusted_root.json).
 	ID string `json:"id"`
 
+	// Kind says what the entry is: a sigstore instance, when empty or
+	// KindSigstore, or a timestamp authority alone (KindTSA). See
+	// InstanceConfig.
+	Kind Kind `json:"kind,omitempty"`
+
+	// InlineTrustedRoot is the trusted root the entry carries in the
+	// roots file itself ("trusted-root"), parsed. An entry that has one
+	// is never resolved through TUF: the root is what the file says.
+	InlineTrustedRoot *root.TrustedRoot `json:"-"`
+
 	// TrustedRootSnapshot records when the embedded trusted_root.json for
 	// this instance was captured. TrustedRoot uses it to decide whether the
 	// embedded copy is still fresh (see DefaultTrustedRootMaxAge) or should
@@ -57,6 +67,36 @@ type Instance struct {
 	// VerifierConfig holds the verification policy options.
 	VerifierConfig VerifierConfig `json:"verifier-config"`
 }
+
+// Kind is what an entry of the roots file is.
+type Kind string
+
+const (
+	// KindSigstore is a sigstore instance: a Fulcio certificate
+	// authority with what goes with it, whose bundles the entry
+	// verifies. It is what an entry with no kind is.
+	KindSigstore Kind = "sigstore"
+
+	// KindTSA is a timestamp authority alone. Its timestamps are
+	// trusted and it can be asked for them, and that is all: it never
+	// verifies a sigstore bundle and never signs.
+	KindTSA Kind = "tsa"
+)
+
+// EffectiveKind returns the kind of the entry, KindSigstore when it
+// does not say.
+func (i *Instance) EffectiveKind() Kind {
+	if i.Kind == "" {
+		return KindSigstore
+	}
+	return i.Kind
+}
+
+// IsSigstore reports whether the entry is a sigstore instance.
+func (i *Instance) IsSigstore() bool { return i.EffectiveKind() == KindSigstore }
+
+// IsTSAOnly reports whether the entry is a timestamp authority alone.
+func (i *Instance) IsTSAOnly() bool { return i.EffectiveKind() == KindTSA }
 
 // OIDCConfig captures the client-side OIDC configuration for a sigstore instance.
 type OIDCConfig struct {
