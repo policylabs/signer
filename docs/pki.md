@@ -60,6 +60,9 @@ embedded roots that is the public sigstore authority. An organization
 that runs its own adds it to the roots file as an entry of its own,
 ahead of the others: see [A timestamp authority of your own](#a-timestamp-authority-of-your-own).
 
+A program that signs and verifies this way, with a PKI it builds in
+memory, is in [`_examples/pki`](../_examples/pki).
+
 ## Verifying
 
 The verifier is told which certificates to trust:
