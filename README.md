@@ -210,6 +210,7 @@ We have examples that demonstrate features of the library:
 - [Sign and verify a random data message to a Sigstore bundle](_examples/message)
 - [Sign a random message in a DSSE envelope](_examples/dsse-sign)
 - [Verify data packed in a DSSE envelope](_examples/dsse-verify)
+- [Sign and verify an attestation with a certificate from your own PKI](_examples/pki)
 
 ## Copyright and License
 
