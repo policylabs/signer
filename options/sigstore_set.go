@@ -49,6 +49,8 @@ func DefaultSigstoreCommon() *SigstoreCommon {
 func (c *SigstoreCommon) Config() *command.OptionsSetConfig {
 	if c.config == nil {
 		c.config = &command.OptionsSetConfig{
+			Group: groupSigstore,
+			Tier:  command.TierAdvanced,
 			Flags: map[string]command.FlagConfig{
 				"roots": {
 					Long: "roots",
@@ -68,6 +70,7 @@ func (c *SigstoreCommon) AddFlags(cmd *cobra.Command) {
 		c.RootsPath,
 		c.Config().HelpText("roots"),
 	)
+	c.Config().MarkFlags(cmd)
 }
 
 // Validate parses the roots data (if not already parsed) and confirms
@@ -224,8 +227,10 @@ func DefaultSigstoreSign(common *SigstoreCommon) *SigstoreSign {
 func (s *SigstoreSign) Config() *command.OptionsSetConfig {
 	if s.config == nil {
 		s.config = &command.OptionsSetConfig{
+			Group: groupSigstore,
+			Tier:  command.TierAdvanced,
 			Flags: map[string]command.FlagConfig{
-				flagInstance:         {Long: flagInstance, Help: "sigstore instance ID to sign against"},
+				flagInstance:         {Long: flagInstance, Help: "sigstore instance ID to sign against", Tier: command.TierCommon},
 				flagOIDCClientID:     {Long: flagOIDCClientID, Help: "OIDC client ID to use when exchanging tokens"},
 				flagOIDCRedirectURL:  {Long: flagOIDCRedirectURL, Help: "OIDC redirect URL for the interactive flow"},
 				flagOIDCClientSecret: {Long: flagOIDCClientSecret, Help: "OIDC client secret (for confidential clients)"},
@@ -258,6 +263,7 @@ func (s *SigstoreSign) AddFlags(cmd *cobra.Command) {
 	}
 	pf.BoolVar(&s.DisableSTS, cfg.LongFlag(flagDisableSTS), s.DisableSTS, cfg.HelpText(flagDisableSTS))
 	pf.StringSliceVar(&s.STSProviders, cfg.LongFlag(flagSTSProviders), s.STSProviders, cfg.HelpText(flagSTSProviders))
+	cfg.MarkFlags(cmd)
 
 	if s.HideOIDCOptions {
 		for _, id := range []string{flagOIDCClientID, flagOIDCRedirectURL, flagOIDCClientSecret, flagOIDCTokenFile} {
