@@ -23,6 +23,68 @@ func TestPublicIDStable(t *testing.T) {
 	require.Equal(t, "5be34774cae03891", pub.ID())
 }
 
+// The fingerprint of a key is the SHA-256 of its standard encoding, the
+// value openssl computes for the same key, and its short form the first
+// 32 characters of it. Neither is the legacy id.
+func TestPublicFingerprint(t *testing.T) {
+	t.Parallel()
+	// The public key of testdata/ssh-ed25519.pub, as a PEM public key.
+	const pemKey = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIchz9DGDLaE5Yyk/ipR0RmlzXVzUqkR1rwRWdeJFAmA=\n-----END PUBLIC KEY-----\n"
+	pub, err := NewParser().ParsePublicKey([]byte(pemKey))
+	require.NoError(t, err)
+	require.Equal(t, "sha256:15d13a8e584c16142377ce611c33d6ffa1acda7989b3a18c5e9df96dc055f363", pub.Fingerprint())
+	require.Equal(t, "15d13a8e584c16142377ce611c33d6ff", pub.ShortFingerprint())
+	require.Equal(t, "d3461e2c09bc2553", pub.ID())
+}
+
+// Every kind of key the parser reads has a fingerprint of the same shape.
+func TestPublicFingerprintShape(t *testing.T) {
+	t.Parallel()
+	for _, kt := range []Type{RSA, ECDSA, ED25519} {
+		t.Run(string(kt), func(t *testing.T) {
+			t.Parallel()
+			priv, err := NewGenerator().GenerateKeyPair(WithKeyType(kt))
+			require.NoError(t, err)
+			pub, err := priv.PublicKey()
+			require.NoError(t, err)
+
+			fp := pub.Fingerprint()
+			require.Regexp(t, "^sha256:[0-9a-f]{64}$", fp)
+			require.Equal(t, fp[len("sha256:"):][:32], pub.ShortFingerprint())
+		})
+	}
+}
+
+// A key named by the fingerprint of its format keeps it, and has no
+// short form.
+func TestPublicFingerprintNative(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"ssh-ed25519.pub", "gpg-ecdsa-public.asc"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			prov, err := NewParser().ParsePublicKeyProvider(readTestdata(t, file))
+			require.NoError(t, err)
+			pub, err := prov.PublicKey()
+			require.NoError(t, err)
+			require.NotEmpty(t, pub.ID())
+			require.Equal(t, pub.ID(), pub.Fingerprint())
+			require.Empty(t, pub.ShortFingerprint())
+		})
+	}
+}
+
+// A key that cannot be encoded has no fingerprint.
+func TestPublicFingerprintUnsupported(t *testing.T) {
+	t.Parallel()
+	for _, pub := range []*Public{
+		{},
+		{Key: &ecdsa.PublicKey{Curve: &elliptic.CurveParams{Name: "bogus", BitSize: 256}}},
+	} {
+		require.Empty(t, pub.Fingerprint())
+		require.Empty(t, pub.ShortFingerprint())
+	}
+}
+
 // ecdsaKeyIDBytes must reproduce the historical encoding of the coordinates:
 // X.Bytes() || Y.Bytes(), where big.Int.Bytes() strips leading zero bytes.
 func TestECDSAKeyIDBytes(t *testing.T) {
