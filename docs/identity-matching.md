@@ -272,9 +272,13 @@ the key by any of the three:
 - A signer that carries **no key** answers to the id it has and, when
   that is a long fingerprint, to the short one, which is the start of
   it. Its legacy id cannot be computed.
-- A signer named by the fingerprint of a **GPG or SSH key** answers to
-  that alone. The key under it has a long fingerprint as well, which is
-  not this signer's.
+- A signer named by the fingerprint of an **SSH key** also answers to
+  the long and short fingerprints of the key under it, when it carries
+  the key: an SSH key is one key, whichever way it is written. It has no
+  legacy id.
+- A signer named by the fingerprint of a **GPG key** answers to that
+  alone. Its id names the primary key, where the key it carries is the
+  one that signed, which may be a subkey.
 
 The key in `Data` is only used when one of its fingerprints is the
 signer's `Id`.
@@ -331,7 +335,8 @@ prefix).
 A signer that used an SSH key has the fingerprint of the key as its
 `Id`, written the way OpenSSH prints it (`SHA256:` and the base64 of the
 hash), and the scheme of the underlying key as its `Type`. It has no
-`SigningFingerprint`.
+`SigningFingerprint`. It also answers to the long and short fingerprints
+of the key under it (see [Fingerprint forms](#fingerprint-forms)).
 
 A policy names the key by that fingerprint, or carries the line of the
 `.pub` file in `Data` and lets normalization derive it:

@@ -170,6 +170,13 @@ is `SHA256:nzPv/9uw…` as an SSH key and `sha256:15d13a8e…` as a PEM one.
 A signer is reported with the fingerprint of the format its key was
 loaded in.
 
+An SSH key is still one key, so a signer that used one also answers to
+the long and short fingerprints of the key under it: a policy that pins
+`sha256:15d13a8e…` accepts the key loaded either way. It does not answer
+to a legacy id. A GPG signer answers to the fingerprints of GPG alone:
+its id names the primary key and covers more than key material, and the
+key that signed may be a subkey.
+
 ## Spec — principal + matcher semantics
 
 A spec is the canonical string form when matcher fields are populated.

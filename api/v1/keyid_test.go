@@ -4,6 +4,8 @@
 package v1
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -189,16 +191,102 @@ func TestMatchesKeyIdentityFingerprintForms(t *testing.T) {
 }
 
 // A signer that used an SSH key is named by the fingerprint of the SSH
-// key alone: the same key has a long fingerprint as a PEM public key,
-// which is not this signer's.
-func TestMatchesKeyIdentitySSHHasNoOtherForm(t *testing.T) {
+// key, and also answers to the long and short fingerprints of the key
+// under it. It has no legacy id.
+func TestMatchesKeyIdentitySSHByStandardFingerprint(t *testing.T) {
 	t.Parallel()
 	signer := sshSigner(t)
+	require.Equal(t, sshTestFingerprint, signer.GetKey().GetId())
 	require.NotEmpty(t, signer.GetKey().GetData())
 	sv := &SignatureVerification{Identities: []*Identity{signer}}
 
-	require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: sshTestFingerprint}))
-	for _, id := range []string{longTestFingerprint, shortTestFingerprint, legacyTestFingerprint} {
+	for name, tc := range map[string]struct {
+		id      *IdentityKey
+		matches bool
+	}{
+		"ssh fingerprint":   {&IdentityKey{Id: sshTestFingerprint}, true},
+		"long":              {&IdentityKey{Id: longTestFingerprint}, true},
+		"long in uppercase": {&IdentityKey{Id: strings.ToUpper(longTestFingerprint)}, true},
+		"short":             {&IdentityKey{Id: shortTestFingerprint}, true},
+		"legacy":            {&IdentityKey{Id: legacyTestFingerprint}, false},
+		"long matcher":      {exactID(longTestFingerprint), true},
+		"another long":      {&IdentityKey{Id: "sha256:845685a53d4e42683ccb8de3acbc1d8ba1913c4daaad034729fe1610818c0129"}, false},
+		"the key in pem":    {&IdentityKey{Data: plainTestKey}, true},
+		"another key":       {&IdentityKey{Data: otherPlainTestKey}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.matches, sv.MatchesKeyIdentity(tc.id))
+		})
+	}
+}
+
+// The long fingerprint of an SSH signer is computed from the key it
+// carries, and only when that is the key its fingerprint names.
+func TestMatchesKeyIdentitySSHNeedsItsKey(t *testing.T) {
+	t.Parallel()
+	for name, signer := range map[string]*IdentityKey{
+		"no key":      {Id: sshTestFingerprint},
+		"another key": {Id: sshTestFingerprint, Data: otherPlainTestKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sv := &SignatureVerification{Identities: []*Identity{{Key: signer}}}
+			require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: sshTestFingerprint}))
+			require.False(t, sv.MatchesKeyIdentity(&IdentityKey{Id: longTestFingerprint}))
+			require.False(t, sv.MatchesKeyIdentity(&IdentityKey{Id: shortTestFingerprint}))
+		})
+	}
+}
+
+// Every kind of SSH key answers to the long fingerprint of the key under
+// it, and a policy that carries the SSH key finds the same key reported
+// as a plain one.
+func TestMatchesKeyIdentitySSHKeyKinds(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"ssh-ed25519.pub", "ssh-ecdsa.pub", "ssh-rsa.pub"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			line, err := os.ReadFile(filepath.Join("..", "..", "key", "testdata", file))
+			require.NoError(t, err)
+			prov, err := key.NewParser().ParsePublicKeyProvider(line)
+			require.NoError(t, err)
+			pub, err := prov.PublicKey()
+			require.NoError(t, err)
+			plain := &key.Public{Key: pub.Key}
+			require.Equal(t, keyIDLong, classifyKeyID(plain.Fingerprint()))
+
+			sshSV := &SignatureVerification{Identities: []*Identity{{Key: IdentityKeyFromPublic(pub)}}}
+			require.Equal(t, keyIDSSH, classifyKeyID(sshSV.GetIdentities()[0].GetKey().GetId()))
+			require.True(t, sshSV.MatchesKeyIdentity(&IdentityKey{Id: plain.Fingerprint()}))
+			require.True(t, sshSV.MatchesKeyIdentity(&IdentityKey{Id: plain.ShortFingerprint()}))
+			require.False(t, sshSV.MatchesKeyIdentity(&IdentityKey{Id: plain.ID()}))
+
+			plainSV := &SignatureVerification{Identities: []*Identity{{Key: &IdentityKey{Id: plain.Fingerprint()}}}}
+			require.True(t, plainSV.MatchesKeyIdentity(&IdentityKey{Data: string(line)}))
+		})
+	}
+}
+
+// A signer that used a GPG key answers to the fingerprints of GPG alone:
+// the key it carries is the one that signed, not the one its id names.
+func TestMatchesKeyIdentityGPGHasNoOtherForm(t *testing.T) {
+	t.Parallel()
+	block, err := os.ReadFile(filepath.Join("..", "..", "key", "testdata", "gpg-ecdsa-public.asc"))
+	require.NoError(t, err)
+	prov, err := key.NewParser().ParsePublicKeyProvider(block)
+	require.NoError(t, err)
+	pub, err := prov.PublicKey()
+	require.NoError(t, err)
+	plain := &key.Public{Key: pub.Key}
+
+	signer := IdentityKeyFromPublic(pub)
+	require.Equal(t, gpgTestFingerprint, signer.GetId())
+	require.NotEmpty(t, signer.GetData())
+	sv := &SignatureVerification{Identities: []*Identity{{Key: signer}}}
+
+	require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: gpgTestFingerprint}))
+	for _, id := range []string{plain.Fingerprint(), plain.ShortFingerprint(), plain.ID()} {
 		require.False(t, sv.MatchesKeyIdentity(&IdentityKey{Id: id}), id)
 	}
 }

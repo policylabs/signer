@@ -210,8 +210,14 @@ as the line of the `.pub` file:
 }}
 ```
 
-Two things to keep in mind:
+Three things to keep in mind:
 
+- **The key has a second fingerprint.** The signer also answers to the
+  long and short fingerprints of the key under the SSH one, the hash of
+  its standard encoding (`sha256:15d13a8e…` for the key above). A policy
+  that pins it accepts the key whether it signed as an SSH key or as a
+  PEM one, under any namespace. See
+  [principals.md](principals.md#key-fingerprints).
 - **The fingerprint is case-sensitive.** It is base64, not hex, so the
   hash is compared exactly. The `SHA256:` label in front of it is
   accepted in any case. See

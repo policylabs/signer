@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/policylabs/signer/key"
 )
 
@@ -137,9 +139,12 @@ func keySignerIDs(signer *IdentityKey) []string {
 // id and is computed from the key in data, when data holds the key the
 // id names.
 //
-// The fingerprint of an SSH or a GPG key has no other form: the key
-// under it has other fingerprints, but it is named by the one of the
-// format it was loaded in.
+// The fingerprint of an SSH key also stands for the long and short
+// fingerprints of the key under it, when data holds that key: an SSH key
+// is one key, so its standard encoding names the same key. It has no
+// legacy id. The fingerprint of a GPG key has no other form: it names
+// the primary key and covers more than key material, where the key a
+// signer carries is the one that signed, which may be a subkey.
 func keyIDForms(id, data string) []string {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -155,13 +160,14 @@ func keyIDForms(id, data string) []string {
 	}
 	add(id)
 
-	switch classifyKeyID(id) {
-	case keyIDSSH, keyIDGPG, keyIDMalformed:
+	kind := classifyKeyID(id)
+	switch kind {
+	case keyIDGPG, keyIDMalformed:
 		return ids
 	case keyIDLong:
 		hash, _ := splitKeyID(id)
 		add(strings.ToLower(hash[:keyIDShortLen]))
-	case keyIDOther, keyIDShort, keyIDLegacy:
+	case keyIDOther, keyIDShort, keyIDLegacy, keyIDSSH:
 	}
 
 	if data == "" {
@@ -175,13 +181,36 @@ func keyIDForms(id, data string) []string {
 	if err != nil {
 		return ids
 	}
-	forms := []string{pub.Fingerprint(), pub.ShortFingerprint(), pub.ID()}
+	// The fingerprints of the standard encoding of the key, whatever
+	// format data holds it in.
+	plain := &key.Public{Key: pub.Key}
+
+	if kind == keyIDSSH {
+		if !keyIDsEqual(sshFingerprint(plain), id) {
+			// The data is not the key the id names.
+			return ids
+		}
+		add(plain.Fingerprint(), plain.ShortFingerprint())
+		return ids
+	}
+
+	forms := []string{plain.Fingerprint(), plain.ShortFingerprint(), plain.ID()}
 	if !slices.ContainsFunc(forms, func(form string) bool { return keyIDsEqual(form, id) }) {
 		// The data is not the key the id names.
 		return ids
 	}
 	add(forms...)
 	return ids
+}
+
+// sshFingerprint returns the fingerprint OpenSSH prints for the key, or
+// an empty string when the key is not one SSH can carry.
+func sshFingerprint(pub *key.Public) string {
+	sshPub, err := ssh.NewPublicKey(pub.Key)
+	if err != nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(sshPub)
 }
 
 func isHex(s string) bool {
