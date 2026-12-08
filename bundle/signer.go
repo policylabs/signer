@@ -149,34 +149,19 @@ func newTimestampAuthority(url string) *sign.TimestampAuthority {
 }
 
 // tsaOnlySigningConfig builds a sigstore SigningConfig containing
-// only the TSA URLs from the first parsed instance in rootsData.
-// Fulcio, OIDC, and Rekor URL slices are intentionally left empty so
-// the TSA-only fallback can't accidentally pull in non-TSA sigstore
-// endpoints (e.g. for a SPIFFE-backed signature). Used by
-// BuildBundleOptions when Timestamp is requested but the caller
-// supplied no sigstore SigningConfig of its own.
+// only the TSA URLs of the first entry in rootsData that names any: see
+// sigstore.SigstoreRoots.TimestampSigningConfig. Fulcio, OIDC, and
+// Rekor URL slices are intentionally left empty so the TSA-only
+// fallback can't accidentally pull in non-TSA sigstore endpoints (e.g.
+// for a SPIFFE-backed signature). Used by BuildBundleOptions when
+// Timestamp is requested but the caller supplied no sigstore
+// SigningConfig of its own.
 func tsaOnlySigningConfig(rootsData []byte) (*root.SigningConfig, error) {
 	parsed, err := sigstore.ParseRoots(rootsData)
 	if err != nil {
 		return nil, fmt.Errorf("parsing sigstore roots: %w", err)
 	}
-	if len(parsed.Roots) == 0 || parsed.Roots[0].SigningConfig == nil {
-		return nil, errors.New("no signing config in sigstore roots")
-	}
-	src := parsed.Roots[0].SigningConfig
-	tsaURLs := src.TimestampAuthorityURLs()
-	if len(tsaURLs) == 0 {
-		return nil, errors.New("no TSA URLs in sigstore roots")
-	}
-	return root.NewSigningConfig(
-		root.SigningConfigMediaType02,
-		nil, // no Fulcio
-		nil, // no OIDC
-		nil, // no Rekor
-		root.ServiceConfiguration{},
-		tsaURLs,
-		src.TimestampAuthorityURLsConfig(),
-	)
+	return parsed.TimestampSigningConfig()
 }
 
 // SignBundle signs the DSSE envelop and returns the new bundle

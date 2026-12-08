@@ -98,6 +98,15 @@ time a bundle carries a timestamp. If one cannot be resolved the
 verification does not conclude: a timestamp of that entry's authority
 would otherwise be reported as one that does not verify.
 
+When signing, the authority asked for the timestamp is the one of the
+first entry of the file that names any (`tsaUrls` in its
+`signing-config`), whatever its kind. The order of the file decides: an
+authority of one's own is asked by putting its entry ahead of the
+others. An entry that is trusted but names no URL is passed over. This
+applies to the signers that have no sigstore instance of their own,
+such as SPIFFE; signing with a sigstore instance asks that instance's
+authority.
+
 This is how SPIFFE bundles have their timestamps validated. Sigstore
 bundles are verified against one sigstore instance at a time, with that
 instance's own authorities.

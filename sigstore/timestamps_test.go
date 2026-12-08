@@ -4,6 +4,7 @@
 package sigstore
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -96,3 +97,62 @@ func TestTimestampTrustUnresolvedEntry(t *testing.T) {
 }
 
 var _ root.TrustedMaterial = (*timestampTrust)(nil)
+
+// The authority asked for a timestamp is the one of the first entry
+// that names any, and the config names nothing but it.
+func TestTimestampSigningConfig(t *testing.T) {
+	t.Parallel()
+
+	// The embedded roots: the public sigstore authority, as before.
+	defaults, err := ParseRoots(DefaultRoots)
+	require.NoError(t, err)
+	sc, err := defaults.TimestampSigningConfig()
+	require.NoError(t, err)
+	require.Equal(t, defaults.Roots[0].SigningConfig.TimestampAuthorityURLs(), sc.TimestampAuthorityURLs())
+
+	// An authority of one's own ahead of them is the one asked.
+	first := parseRootsFile(t, "testdata/roots-tsa-first.json")
+	sc, err = first.TimestampSigningConfig()
+	require.NoError(t, err)
+	urls := sc.TimestampAuthorityURLs()
+	require.Len(t, urls, 1)
+	require.Equal(t, "https://tsa.example.com/api/v1/timestamp", urls[0].URL)
+	require.Empty(t, sc.FulcioCertificateAuthorityURLs())
+	require.Empty(t, sc.OIDCProviderURLs())
+	require.Empty(t, sc.RekorLogURLs())
+
+	// Behind them it is not: the order of the file decides.
+	first.Roots[0], first.Roots[1] = first.Roots[1], first.Roots[0]
+	sc, err = first.TimestampSigningConfig()
+	require.NoError(t, err)
+	require.Equal(t, defaults.Roots[0].SigningConfig.TimestampAuthorityURLs(), sc.TimestampAuthorityURLs())
+	require.Empty(t, sc.FulcioCertificateAuthorityURLs(), "the endpoints of the sigstore instance are left out")
+	require.Empty(t, sc.OIDCProviderURLs())
+	require.Empty(t, sc.RekorLogURLs())
+
+	// An entry that is trusted but names no authority to ask is passed
+	// over.
+	trustedOnly, err := ParseRoots(rootsWith(t,
+		map[string]any{"id": "trusted", "kind": "tsa", "trusted-root": trustedRootWith(t, "timestampAuthorities")},
+		map[string]any{
+			"id": "asked", "kind": "tsa", "trusted-root": trustedRootWith(t, "timestampAuthorities"),
+			"signing-config": json.RawMessage(tsaSigningConfig),
+		},
+	))
+	require.NoError(t, err)
+	sc, err = trustedOnly.TimestampSigningConfig()
+	require.NoError(t, err)
+	require.Equal(t, "https://tsa.example.com/api/v1/timestamp", sc.TimestampAuthorityURLs()[0].URL)
+
+	// With none to ask there is no config.
+	none, err := ParseRoots(rootsWith(t,
+		map[string]any{"id": "trusted", "kind": "tsa", "trusted-root": trustedRootWith(t, "timestampAuthorities")},
+	))
+	require.NoError(t, err)
+	_, err = none.TimestampSigningConfig()
+	require.ErrorContains(t, err, "names a timestamp authority")
+
+	var nilRoots *SigstoreRoots
+	_, err = nilRoots.TimestampSigningConfig()
+	require.Error(t, err)
+}

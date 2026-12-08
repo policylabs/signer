@@ -148,11 +148,11 @@ Code references:
 
 ## Limitations / future work
 
-- **The sign-time TSA is the one of the first entry.** The TSA asked
-  for the timestamp when signing is the one of the first entry of the
-  roots file. Verification trusts the timestamp authorities of every
-  entry, including a private TSA added as an entry of its own: see
-  [the roots file](roots-file.md).
+- **The TSA comes from the roots file.** The TSA asked for the
+  timestamp when signing is the one of the first entry of the roots
+  file that names any, and verification trusts the timestamp
+  authorities of every entry. A private TSA is an entry of its own:
+  see [the roots file](roots-file.md).
 - **No threshold / quorum.** Any single verifying timestamp is enough.
   sigstore-go has `VerifySignedTimestampWithThreshold` but we don't
   expose a knob for it; SPIFFE bundles typically carry one timestamp
