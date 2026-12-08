@@ -12,11 +12,6 @@ package verifier
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -35,7 +30,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	api "github.com/policylabs/signer/api/v1"
-	"github.com/policylabs/signer/dsse"
+	"github.com/policylabs/signer/internal/certchain"
 	"github.com/policylabs/signer/options"
 )
 
@@ -284,16 +279,11 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		return nil, err
 	}
 
-	chain, err := extractChain(bndl)
+	chain, err := certchain.FromBundle(bndl)
 	if err != nil {
 		return nil, api.VerificationFailedError("extracting x509 chain from bundle", err)
 	}
 	leaf := chain[0]
-
-	intermediates := x509.NewCertPool()
-	for _, c := range chain[1:] {
-		intermediates.AddCert(c)
-	}
 
 	var (
 		chainTime          time.Time
@@ -314,13 +304,13 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		}
 	}
 
-	if _, err := leaf.Verify(x509.VerifyOptions{
-		Roots:         effective.TrustRoots,
-		Intermediates: intermediates,
-		// Accept any EKU — SPIRE SVIDs typically don't set a code-signing EKU.
-		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-		CurrentTime: chainTime, // zero falls back to time.Now() inside x509.Verify
-	}); err != nil {
+	// Any EKU is accepted (SPIRE SVIDs typically don't set a code-signing
+	// one), and a zero chainTime validates at time.Now().
+	err = certchain.Verify(
+		effective.TrustRoots, leaf,
+		certchain.WithIntermediates(chain[1:]...), certchain.WithTime(chainTime),
+	)
+	if err != nil {
 		return nil, api.VerificationFailedError("chain verification failed", err)
 	}
 
@@ -332,7 +322,7 @@ func (v *Verifier) Verify(opts *options.Verification, bndl *sbundle.Bundle) (*ve
 		return nil, api.VerificationFailedError("spiffe identity mismatch", err)
 	}
 
-	if err := verifyDSSESignature(bndl, leaf.PublicKey); err != nil {
+	if err := certchain.VerifySignature(bndl, leaf); err != nil {
 		return nil, api.VerificationFailedError("verifying dsse signature", err)
 	}
 
@@ -406,34 +396,7 @@ func (v *Verifier) effectiveOptions(opts *options.Verification) (VerifierOptions
 // succeeds + every timestamp fails to validate → error (fail closed
 // to avoid silent bypass).
 func (v *Verifier) chainValidationTime(bndl *sbundle.Bundle) (time.Time, []*root.Timestamp, error) {
-	signedTimestamps, err := bndl.Timestamps()
-	if err != nil {
-		return time.Time{}, nil, api.VerificationFailedError("reading bundle timestamps", err)
-	}
-	if len(signedTimestamps) == 0 {
-		return time.Time{}, nil, nil
-	}
-	tm, err := v.resolveTSAMaterial()
-	if err != nil {
-		return time.Time{}, nil, fmt.Errorf("loading TSA trust material: %w", err)
-	}
-	if tm == nil {
-		return time.Time{}, nil, nil
-	}
-	verified, _, err := verify.VerifySignedTimestamp(bndl, tm)
-	if err != nil {
-		return time.Time{}, nil, api.VerificationFailedError("validating bundle timestamps", err)
-	}
-	if len(verified) == 0 {
-		return time.Time{}, nil, api.VerificationFailedError("bundle has timestamps but none verified against the TSA trust material", nil)
-	}
-	earliest := verified[0].Time
-	for _, ts := range verified[1:] {
-		if ts.Time.Before(earliest) {
-			earliest = ts.Time
-		}
-	}
-	return earliest, verified, nil
+	return certchain.ValidationTime(bndl, v.resolveTSAMaterial)
 }
 
 func matchIdentity(opts VerifierOptions, id spiffeid.ID) error {
@@ -455,35 +418,6 @@ func matchIdentity(opts VerifierOptions, id spiffeid.ID) error {
 	return nil
 }
 
-// extractChain pulls the X.509 chain out of the bundle's VerificationMaterial.
-// Accepts either an X509CertificateChain (leaf + intermediates) or a single
-// Certificate (leaf only).
-func extractChain(bndl *sbundle.Bundle) ([]*x509.Certificate, error) {
-	vm := bndl.GetVerificationMaterial()
-	if vm == nil {
-		return nil, errors.New("bundle has no verification material")
-	}
-	if chain := vm.GetX509CertificateChain(); chain != nil && len(chain.GetCertificates()) > 0 {
-		out := make([]*x509.Certificate, 0, len(chain.GetCertificates()))
-		for i, c := range chain.GetCertificates() {
-			cert, err := x509.ParseCertificate(c.GetRawBytes())
-			if err != nil {
-				return nil, fmt.Errorf("parsing certificate %d: %w", i, err)
-			}
-			out = append(out, cert)
-		}
-		return out, nil
-	}
-	if leaf := vm.GetCertificate(); leaf != nil {
-		cert, err := x509.ParseCertificate(leaf.GetRawBytes())
-		if err != nil {
-			return nil, fmt.Errorf("parsing leaf certificate: %w", err)
-		}
-		return []*x509.Certificate{cert}, nil
-	}
-	return nil, errors.New("bundle verification material has no certificate")
-}
-
 // extractSpiffeID pulls the first spiffe:// URI SAN from the leaf.
 func extractSpiffeID(leaf *x509.Certificate) (spiffeid.ID, error) {
 	for _, uri := range leaf.URIs {
@@ -492,54 +426,6 @@ func extractSpiffeID(leaf *x509.Certificate) (spiffeid.ID, error) {
 		}
 	}
 	return spiffeid.ID{}, errors.New("leaf certificate has no spiffe:// URI SAN")
-}
-
-// verifyDSSESignature checks that at least one signature in the bundle's DSSE
-// envelope verifies against the given public key.
-func verifyDSSESignature(bndl *sbundle.Bundle, pub crypto.PublicKey) error {
-	env := bndl.GetDsseEnvelope()
-	if env == nil {
-		return errors.New("bundle has no DSSE envelope")
-	}
-	sigs := env.GetSignatures()
-	if len(sigs) == 0 {
-		return errors.New("DSSE envelope has no signatures")
-	}
-
-	pae := dsse.PAEEncode(env)
-
-	var lastErr error
-	for _, sig := range sigs {
-		if err := verifyWithKey(pub, pae, sig.GetSig()); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-	}
-	return fmt.Errorf("no signature verified against leaf key: %w", lastErr)
-}
-
-// verifyWithKey dispatches signature verification on the leaf public key
-// type. Mirrors the algorithm choices made by spiffe.svidKeypair.SignData.
-func verifyWithKey(pub crypto.PublicKey, msg, sig []byte) error {
-	switch k := pub.(type) {
-	case *ecdsa.PublicKey:
-		digest := sha256.Sum256(msg)
-		if !ecdsa.VerifyASN1(k, digest[:], sig) {
-			return errors.New("ecdsa verification failed")
-		}
-		return nil
-	case *rsa.PublicKey:
-		digest := sha256.Sum256(msg)
-		return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig)
-	case ed25519.PublicKey:
-		if !ed25519.Verify(k, msg, sig) {
-			return errors.New("ed25519 verification failed")
-		}
-		return nil
-	default:
-		return fmt.Errorf("unsupported leaf public key type: %T", pub)
-	}
 }
 
 // buildResult constructs a best-effort VerificationResult. Populates:

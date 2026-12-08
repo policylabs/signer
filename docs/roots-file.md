@@ -69,6 +69,11 @@ sigstore bundles and it does not sign.
 }
 ```
 
+The certificate chain of an authority goes from the certificate that
+signs its timestamps to its root, which comes last.
+[Signing with a PKI](pki.md#a-timestamp-authority-of-your-own) has a
+whole entry.
+
 The entry must:
 
 - carry its `trusted-root`, with at least one timestamp authority and

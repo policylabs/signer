@@ -30,6 +30,7 @@ const (
 //	b) A key
 //	c) A reference to an identity defined outside the policy
 //	d) A SPIFFE identity
+//	e) An X.509 identity: a certificate from an organization's PKI
 //
 // The variant fields describe the signer ("who").
 //
@@ -46,6 +47,7 @@ type Identity struct {
 	Key      *IdentityKey           `protobuf:"bytes,3,opt,name=key,proto3,oneof" json:"key,omitempty"`
 	Ref      *IdentityRef           `protobuf:"bytes,4,opt,name=ref,proto3,oneof" json:"ref,omitempty"`
 	Spiffe   *IdentitySpiffe        `protobuf:"bytes,5,opt,name=spiffe,proto3,oneof" json:"spiffe,omitempty"`
+	X509     *IdentityX509          `protobuf:"bytes,6,opt,name=x509,proto3,oneof" json:"x509,omitempty"`
 	// Canonical policy-side matcher slice. Each Matcher targets a
 	// sub-field of whichever variant is set. Verified-side Identity
 	// leaves this empty.
@@ -115,6 +117,13 @@ func (x *Identity) GetRef() *IdentityRef {
 func (x *Identity) GetSpiffe() *IdentitySpiffe {
 	if x != nil {
 		return x.Spiffe
+	}
+	return nil
+}
+
+func (x *Identity) GetX509() *IdentityX509 {
+	if x != nil {
+		return x.X509
 	}
 	return nil
 }
@@ -510,23 +519,98 @@ func (x *IdentitySpiffe) GetPathMatch() *StringMatcher {
 	return nil
 }
 
+// IdentityX509 represents a signer certified by a PKI that is neither
+// sigstore nor SPIFFE: a certificate an organization's own certificate
+// authority issued, validated to a root the verifier trusts.
+//
+// The signer is named by the root that vouches for it and by a name in
+// its certificate. A name means nothing without the authority that
+// issued it, and that authority is named by its key, which cannot be
+// imitated, not by its distinguished name, which anyone can copy.
+type IdentityX509 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Fingerprint of the public key of the certificate the chain of the
+	// signer was validated to: the SHA-256 of its SubjectPublicKeyInfo.
+	// That is a certificate the verifier trusts: a root, or an
+	// intermediate it is configured to trust. A signer whose chain
+	// passes through more than one of them has an identity under each.
+	// Verified signers carry the long form ("sha256:" and 64 hex
+	// characters). An expected identity may also use the short form, its
+	// first 32 characters.
+	Root string `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	// A name the certificate of the signer carries, as "<kind>:<value>".
+	// The kind is that of a subject alternative name (dns, email, uri,
+	// ip) or cn, the common name of the subject, for a certificate that
+	// has no subject alternative name. A certificate with more than one
+	// name yields one identity for each.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IdentityX509) Reset() {
+	*x = IdentityX509{}
+	mi := &file_carabiner_signer_v1_identity_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IdentityX509) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IdentityX509) ProtoMessage() {}
+
+func (x *IdentityX509) ProtoReflect() protoreflect.Message {
+	mi := &file_carabiner_signer_v1_identity_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IdentityX509.ProtoReflect.Descriptor instead.
+func (*IdentityX509) Descriptor() ([]byte, []int) {
+	return file_carabiner_signer_v1_identity_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *IdentityX509) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *IdentityX509) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 var File_carabiner_signer_v1_identity_proto protoreflect.FileDescriptor
 
 const file_carabiner_signer_v1_identity_proto_rawDesc = "" +
 	"\n" +
-	"\"carabiner/signer/v1/identity.proto\x12\x13carabiner.signer.v1\x1a!carabiner/signer/v1/matcher.proto\"\xf8\x02\n" +
+	"\"carabiner/signer/v1/identity.proto\x12\x13carabiner.signer.v1\x1a!carabiner/signer/v1/matcher.proto\"\xbd\x03\n" +
 	"\bIdentity\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12F\n" +
 	"\bsigstore\x18\x02 \x01(\v2%.carabiner.signer.v1.IdentitySigstoreH\x00R\bsigstore\x88\x01\x01\x127\n" +
 	"\x03key\x18\x03 \x01(\v2 .carabiner.signer.v1.IdentityKeyH\x01R\x03key\x88\x01\x01\x127\n" +
 	"\x03ref\x18\x04 \x01(\v2 .carabiner.signer.v1.IdentityRefH\x02R\x03ref\x88\x01\x01\x12@\n" +
-	"\x06spiffe\x18\x05 \x01(\v2#.carabiner.signer.v1.IdentitySpiffeH\x03R\x06spiffe\x88\x01\x01\x128\n" +
+	"\x06spiffe\x18\x05 \x01(\v2#.carabiner.signer.v1.IdentitySpiffeH\x03R\x06spiffe\x88\x01\x01\x12:\n" +
+	"\x04x509\x18\x06 \x01(\v2!.carabiner.signer.v1.IdentityX509H\x04R\x04x509\x88\x01\x01\x128\n" +
 	"\bmatchers\x18\n" +
 	" \x03(\v2\x1c.carabiner.signer.v1.MatcherR\bmatchersB\v\n" +
 	"\t_sigstoreB\x06\n" +
 	"\x04_keyB\x06\n" +
 	"\x04_refB\t\n" +
-	"\a_spiffe\"\xa4\x06\n" +
+	"\a_spiffeB\a\n" +
+	"\x05_x509\"\xa4\x06\n" +
 	"\x10IdentitySigstore\x12\x17\n" +
 	"\x04mode\x18\x01 \x01(\tH\x00R\x04mode\x88\x01\x01\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1a\n" +
@@ -562,7 +646,10 @@ const file_carabiner_signer_v1_identity_proto_rawDesc = "" +
 	"svid_match\x18\x03 \x01(\v2\".carabiner.signer.v1.StringMatcherR\tsvidMatch\x12P\n" +
 	"\x12trust_domain_match\x18\x04 \x01(\v2\".carabiner.signer.v1.StringMatcherR\x10trustDomainMatch\x12A\n" +
 	"\n" +
-	"path_match\x18\x05 \x01(\v2\".carabiner.signer.v1.StringMatcherR\tpathMatchB\xbb\x01\n" +
+	"path_match\x18\x05 \x01(\v2\".carabiner.signer.v1.StringMatcherR\tpathMatch\"6\n" +
+	"\fIdentityX509\x12\x12\n" +
+	"\x04root\x18\x01 \x01(\tR\x04root\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04nameB\xbb\x01\n" +
 	"\x17com.carabiner.signer.v1B\rIdentityProtoP\x01Z#github.com/policylabs/signer/api/v1\xa2\x02\x03CSX\xaa\x02\x13Carabiner.Signer.V1\xca\x02\x13Carabiner\\Signer\\V1\xe2\x02\x1fCarabiner\\Signer\\V1\\GPBMetadata\xea\x02\x15Carabiner::Signer::V1b\x06proto3"
 
 var (
@@ -577,39 +664,41 @@ func file_carabiner_signer_v1_identity_proto_rawDescGZIP() []byte {
 	return file_carabiner_signer_v1_identity_proto_rawDescData
 }
 
-var file_carabiner_signer_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_carabiner_signer_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_carabiner_signer_v1_identity_proto_goTypes = []any{
 	(*Identity)(nil),         // 0: carabiner.signer.v1.Identity
 	(*IdentitySigstore)(nil), // 1: carabiner.signer.v1.IdentitySigstore
 	(*IdentityKey)(nil),      // 2: carabiner.signer.v1.IdentityKey
 	(*IdentityRef)(nil),      // 3: carabiner.signer.v1.IdentityRef
 	(*IdentitySpiffe)(nil),   // 4: carabiner.signer.v1.IdentitySpiffe
-	(*Matcher)(nil),          // 5: carabiner.signer.v1.Matcher
-	(*StringMatcher)(nil),    // 6: carabiner.signer.v1.StringMatcher
+	(*IdentityX509)(nil),     // 5: carabiner.signer.v1.IdentityX509
+	(*Matcher)(nil),          // 6: carabiner.signer.v1.Matcher
+	(*StringMatcher)(nil),    // 7: carabiner.signer.v1.StringMatcher
 }
 var file_carabiner_signer_v1_identity_proto_depIdxs = []int32{
 	1,  // 0: carabiner.signer.v1.Identity.sigstore:type_name -> carabiner.signer.v1.IdentitySigstore
 	2,  // 1: carabiner.signer.v1.Identity.key:type_name -> carabiner.signer.v1.IdentityKey
 	3,  // 2: carabiner.signer.v1.Identity.ref:type_name -> carabiner.signer.v1.IdentityRef
 	4,  // 3: carabiner.signer.v1.Identity.spiffe:type_name -> carabiner.signer.v1.IdentitySpiffe
-	5,  // 4: carabiner.signer.v1.Identity.matchers:type_name -> carabiner.signer.v1.Matcher
-	6,  // 5: carabiner.signer.v1.IdentitySigstore.issuer_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 6: carabiner.signer.v1.IdentitySigstore.identity_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 7: carabiner.signer.v1.IdentitySigstore.source_repository_uri_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 8: carabiner.signer.v1.IdentitySigstore.build_config_uri_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 9: carabiner.signer.v1.IdentitySigstore.build_trigger_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 10: carabiner.signer.v1.IdentitySigstore.source_repository_ref_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 11: carabiner.signer.v1.IdentityKey.id_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 12: carabiner.signer.v1.IdentityKey.type_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 13: carabiner.signer.v1.IdentityKey.signing_fingerprint_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 14: carabiner.signer.v1.IdentitySpiffe.svid_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 15: carabiner.signer.v1.IdentitySpiffe.trust_domain_match:type_name -> carabiner.signer.v1.StringMatcher
-	6,  // 16: carabiner.signer.v1.IdentitySpiffe.path_match:type_name -> carabiner.signer.v1.StringMatcher
-	17, // [17:17] is the sub-list for method output_type
-	17, // [17:17] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	5,  // 4: carabiner.signer.v1.Identity.x509:type_name -> carabiner.signer.v1.IdentityX509
+	6,  // 5: carabiner.signer.v1.Identity.matchers:type_name -> carabiner.signer.v1.Matcher
+	7,  // 6: carabiner.signer.v1.IdentitySigstore.issuer_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 7: carabiner.signer.v1.IdentitySigstore.identity_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 8: carabiner.signer.v1.IdentitySigstore.source_repository_uri_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 9: carabiner.signer.v1.IdentitySigstore.build_config_uri_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 10: carabiner.signer.v1.IdentitySigstore.build_trigger_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 11: carabiner.signer.v1.IdentitySigstore.source_repository_ref_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 12: carabiner.signer.v1.IdentityKey.id_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 13: carabiner.signer.v1.IdentityKey.type_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 14: carabiner.signer.v1.IdentityKey.signing_fingerprint_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 15: carabiner.signer.v1.IdentitySpiffe.svid_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 16: carabiner.signer.v1.IdentitySpiffe.trust_domain_match:type_name -> carabiner.signer.v1.StringMatcher
+	7,  // 17: carabiner.signer.v1.IdentitySpiffe.path_match:type_name -> carabiner.signer.v1.StringMatcher
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_carabiner_signer_v1_identity_proto_init() }
@@ -626,7 +715,7 @@ func file_carabiner_signer_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carabiner_signer_v1_identity_proto_rawDesc), len(file_carabiner_signer_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

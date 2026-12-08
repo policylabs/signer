@@ -27,6 +27,7 @@ An `Identity` carries exactly one variant:
 | `Sigstore` | `*IdentitySigstore` | Signer is a Fulcio-issued cert (OIDC-backed).                                          |
 | `Key`      | `*IdentityKey`      | Signer is a raw public key (RSA / ECDSA / Ed25519 / GPG / SSH).                        |
 | `Spiffe`   | `*IdentitySpiffe`   | Signer is an X.509-SVID from a SPIFFE/SPIRE trust domain.                              |
+| `X509`     | `*IdentityX509`     | Signer holds a certificate from an organization's own PKI.                             |
 | `Ref`      | `*IdentityRef`      | Placeholder pointing to an identity defined elsewhere (e.g., at a policy-set level).   |
 
 Plus — new — a top-level `matchers` slice carrying arbitrary predicates:
@@ -53,6 +54,7 @@ who signed without carrying match semantics:
 | `Key`      | `key::<type>::<id>`                               |
 | `Ref`      | `ref:<id>`                                        |
 | `Spiffe`   | `<svid>` — the SPIFFE URI itself                  |
+| `X509`     | `x509::<root>::<kind>:<name>`                     |
 
 `Identity.Principal()` emits it; `NewIdentityFromPrincipal(s)` parses
 strictly (matcher annotations rejected). When you need the rich form
@@ -135,6 +137,8 @@ against any variant. Other paths are variant-qualified:
 | `spiffe.svid`           | `Spiffe.Svid` (the full `spiffe://…` URI)                                 |
 | `spiffe.trust_domain`   | **virtual**: parsed from the signer's `Spiffe.Svid` at eval time          |
 | `spiffe.path`           | **virtual**: parsed from the signer's `Spiffe.Svid` at eval time          |
+| `x509.root`             | `X509.Root` (the fingerprint of the key of the root)                      |
+| `x509.name`             | `X509.Name` (`<kind>:<name>`)                                             |
 
 When a matcher's field isn't applicable to the signer's variant
 (e.g. `spiffe.path` on a sigstore signer), or names an unknown field,
@@ -391,6 +395,76 @@ policy := &Identity{Spiffe: &IdentitySpiffe{
 }}
 ```
 
+## X.509 identities
+
+An X.509 identity is a signer certified by a PKI that is neither
+sigstore nor SPIFFE. It is its own variant: a certificate from a private
+authority never satisfies a sigstore or a SPIFFE expectation, whatever
+names it carries.
+
+### Verifying
+
+`VerifyStatement` reports X.509 identities when the verifier trusts
+certificates of a PKI:
+
+```go
+v := signer.NewVerifier(func(o *options.Verifier) {
+    o.TrustedCertificatesPath = "pki-roots.pem"
+})
+res, err := v.VerifyStatement(artifact)
+```
+
+A bundle goes to the PKI verifier when its certificate is neither a
+sigstore certificate (it has no Fulcio extension) nor a SPIFFE SVID (it
+has no `spiffe://` URI). The trusted file holds roots, or intermediates
+to trust as they are; anything in it that is not a certificate is
+refused.
+
+The chain is validated at the time of the bundle's trusted timestamp, so
+a signature outlives its certificate. A bundle with no timestamp
+verifies while the certificate is valid, unless `RequireTimestamp` is
+set. A bundle whose timestamps cannot be validated is `UNVERIFIABLE`.
+Revocation is not checked.
+
+`VerifyBundle` and `VerifyParsedBundle` return the result of the
+sigstore API, which cannot describe these signers: for such a bundle
+they return an error that wraps `api.ErrUnverifiable`.
+
+### Fields
+
+| Field  | Meaning                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| `Root` | Fingerprint of the public key of the certificate the chain validated to: a root, or an intermediate the verifier trusts. Long on signers; long or short on a policy. |
+| `Name` | One name of the certificate, as `<kind>:<name>`: `dns`, `email`, `uri`, `ip`, or `cn` for a certificate with no subject alternative name. |
+
+A certificate with several names yields one identity for each, under
+every trusted certificate its chain passes through.
+[principals.md](principals.md#x509-principals) says why the root is
+named by its key.
+
+### Matching rules
+
+For each signer, both must pass:
+
+1. **Root**: the policy's fingerprint must be that of the signer's
+   root, in its long or its short form, compared without regard to case.
+   The legacy id of a key is not accepted.
+2. **Name**: must equal the signer's name exactly, kind included.
+
+A policy that lacks either, or whose root or name is malformed, matches
+nothing. There are no `*_match` fields yet; use the outer matchers on
+`x509.name` and `x509.root` for patterns.
+
+### Example
+
+```go
+// A release certificate issued under the organization's root.
+&IdentityX509{
+    Root: "sha256:b0b56335468561f5bb9fa12d801784a633a572705d34f32b643445dfa8b005d1",
+    Name: "email:release@example.com",
+}
+```
+
 ## Outer matchers
 
 The canonical place to express matcher constraints, usable against any
@@ -425,8 +499,10 @@ apply to the signer's variant fails closed.
 - Exactly one variant is set.
 - The selected variant's required fields are present (issuer+identity
   for sigstore legacy, id-or-data-or-id_match for key, at least one
-  constraint for spiffe).
+  constraint for spiffe, root and name for x509).
 - SPIFFE `Svid` parses as a valid SPIFFE ID.
+- X.509 `Root` is a long or short fingerprint and `Name` is
+  `<kind>:<name>` with a known kind.
 - All `StringMatcher` regex patterns compile (anchored, with optional
   `(?i)`).
 - All `StringMatcher` glob patterns are well-formed per

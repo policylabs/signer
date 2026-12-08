@@ -105,7 +105,7 @@ func (s *SignerSet) Config() *command.OptionsSetConfig {
 				},
 				flagSigningTimestamp: {
 					Long: flagSigningTimestamp,
-					Help: "Add an RFC 3161 TSA-signed timestamp (sigstore/SPIFFE)",
+					Help: "Add an RFC 3161 TSA-signed timestamp (sigstore, SPIFFE and keys signing with a certificate)",
 				},
 			},
 		}
@@ -243,9 +243,9 @@ func (s *SignerSet) BuildSigner() (*Signer, error) {
 		return nil, err
 	}
 	// The bundled --signing-timestamp wins over per-backend defaults.
-	// For BackendKey this is a no-op (DSSE envelopes carry no
-	// timestamp); for BackendSpiffe it lights up once TSA-for-SPIFFE
-	// wiring lands.
+	// For BackendKey it applies when the key signs with a certificate
+	// (--signing-cert): bare envelopes and bundles that only name the
+	// key carry no timestamp.
 	target.Timestamp = s.Timestamp
 	return target, nil
 }

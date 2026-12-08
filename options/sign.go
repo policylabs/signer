@@ -34,6 +34,16 @@ type Sign struct {
 	// the leaf (trust anchors) are dropped, since verifiers hold those
 	// already and sigstore refuses them inside a chain.
 	CertificateChain []*x509.Certificate
+
+	// Timestamp says whether the key backend asks a timestamp authority
+	// for an RFC 3161 timestamp of the signature and records it in the
+	// bundle. A timestamp goes with a certificate chain: it is what
+	// lets the signature verify after the certificate expires. When
+	// nil, the signer decides: a signer configured for the key backend
+	// follows its Timestamp option, and a key given for one call
+	// (WithKey) gets no timestamp. The sigstore and SPIFFE backends
+	// follow the Timestamp option of the signer and ignore this one.
+	Timestamp *bool
 }
 
 var DefaultSign = Sign{
@@ -63,6 +73,16 @@ func WithKey(keys ...key.PrivateKeyProvider) SignOptFn {
 func WithBundle() SignOptFn {
 	return func(opts *Sign) error {
 		opts.Bundle = true
+		return nil
+	}
+}
+
+// WithTimestamp makes the key backend request, or not, a timestamp of
+// the signature for the bundle it produces with a certificate chain.
+// Asking for one without a chain is an error. See Sign.Timestamp.
+func WithTimestamp(enabled bool) SignOptFn {
+	return func(opts *Sign) error {
+		opts.Timestamp = &enabled
 		return nil
 	}
 }

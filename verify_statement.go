@@ -12,6 +12,7 @@ import (
 
 	api "github.com/policylabs/signer/api/v1"
 	"github.com/policylabs/signer/options"
+	pkiverifier "github.com/policylabs/signer/pki/verifier"
 )
 
 // VerifyStatement is the inverse of Signer.SignStatement. It takes a
@@ -31,8 +32,10 @@ import (
 // translates into the FAILED and UNVERIFIABLE statuses.
 //
 // Keys for DSSE envelopes come from options.WithPublicKeys or from the
-// keys configured on the verifier. Bundles verify against the sigstore
-// or SPIFFE trust material configured on the verifier.
+// keys configured on the verifier. Bundles verify against the sigstore,
+// SPIFFE or PKI trust material configured on the verifier. A bundle goes
+// to the PKI verifier when PKI certificates are trusted and its
+// certificate is neither sigstore's nor a SPIFFE SVID.
 func (v *Verifier) VerifyStatement(art SignedArtifact, fnOpts ...options.VerificationOptFunc) (*api.Verification, error) {
 	if art == nil {
 		return nil, errors.New("no signed artifact to verify")
@@ -126,7 +129,7 @@ func (v *Verifier) verifyEnvelopeStatement(art *EnvelopeArtifact, fnOpts ...opti
 }
 
 // verifyBundleStatement verifies a sigstore bundle against the configured
-// sigstore or SPIFFE trust material, translating the bundle verifier's
+// sigstore, SPIFFE or PKI trust material, translating the bundle verifier's
 // typed errors into conclusions. The bundle wraps a DSSE envelope, or a
 // message signature over a digest the bundle carries: that is how a cosign
 // image signature travels once a collector has turned it into an
@@ -152,6 +155,10 @@ func (v *Verifier) verifyBundleStatement(bndl *sbundle.Bundle, fnOpts ...options
 		return nil, errors.New("bundle wraps neither a DSSE envelope nor a message signature")
 	}
 
+	if v.pkiVerifier != nil && pkiverifier.Handles(bndl) {
+		return v.verifyPKIBundle(bndl, fnOpts...)
+	}
+
 	res, err := v.VerifyParsedBundle(bndl, fnOpts...)
 	switch {
 	case errors.Is(err, api.ErrUnverifiable):
@@ -169,6 +176,31 @@ func (v *Verifier) verifyBundleStatement(bndl *sbundle.Bundle, fnOpts ...options
 	sv.Verified = true
 	sv.Status = api.VerificationStatus_VERIFIED
 	return &api.Verification{Signature: sv}, nil
+}
+
+// verifyPKIBundle verifies a bundle signed with a certificate of a PKI
+// the verifier trusts. The signers are the X.509 identities of the
+// certificate, as the PKI verifier builds them from the validated chain.
+func (v *Verifier) verifyPKIBundle(bndl *sbundle.Bundle, fnOpts ...options.VerificationOptFunc) (*api.Verification, error) {
+	// The trust is that of the verifier. The options of the call are
+	// still applied, to report the ones that cannot be used.
+	opts := v.Options.Verification
+	for _, fn := range fnOpts {
+		if err := fn(&opts); err != nil {
+			return nil, err
+		}
+	}
+
+	res, err := v.pkiVerifier.Verify(bndl)
+	switch {
+	case errors.Is(err, api.ErrUnverifiable):
+		return conclude(api.VerificationStatus_UNVERIFIABLE, err.Error()), nil
+	case errors.Is(err, api.ErrVerificationFailed):
+		return conclude(api.VerificationStatus_FAILED, err.Error()), nil
+	case err != nil:
+		return nil, err
+	}
+	return verified(res.Identities), nil
 }
 
 // conclude builds a Verification for an outcome other than VERIFIED.

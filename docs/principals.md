@@ -30,6 +30,7 @@ policy chose to verify them.
 | `Key`      | `key::<type>::<id>`                               | `key::ed25519::sha256:15d13a8e…`              |
 | `Ref`      | `ref:<id>`                                        | `ref:shared-prod-signer`                      |
 | `Spiffe`   | `<svid>` — the SPIFFE URI itself                  | `spiffe://prod.example.org/workload/api`      |
+| `X509`     | `x509::<root>::<kind>:<name>`                     | `x509::sha256:b0b56335…::dns:github.com`      |
 
 ```go
 id, err := api.NewIdentityFromPrincipal("sigstore::https://accounts.google.com::user@example.com")
@@ -73,6 +74,12 @@ _, err := api.NewIdentityFromPrincipal("sigstore(regexp)::https://.*::.*@example
   is dispatch-able by prefix. The trust roots
   (`IdentitySpiffe.TrustRoots`) are verifier configuration, not part of
   the signer's identity, so they are never encoded.
+
+- **X509.** Two `::` separators, three slots: prefix, root, name. The
+  root is the fingerprint of the key of the root certificate, the name
+  one name of the certificate with its kind. Everything after the root
+  is the name, so a name that holds `::` is kept whole. See
+  [X.509 principals](#x509-principals).
 
 ## Key fingerprints
 
@@ -176,6 +183,74 @@ the long and short fingerprints of the key under it: a policy that pins
 to a legacy id. A GPG signer answers to the fingerprints of GPG alone:
 its id names the primary key and covers more than key material, and the
 key that signed may be a subkey.
+
+## X.509 principals
+
+A signer certified by an organization's own PKI is named by two things:
+the root that vouches for it and a name in its certificate.
+
+```text
+x509::sha256:b0b56335468561f5bb9fa12d801784a633a572705d34f32b643445dfa8b005d1::dns:github.com
+x509::sha256:b0b56335468561f5bb9fa12d801784a633a572705d34f32b643445dfa8b005d1::email:alice@example.com
+x509::b0b56335468561f5bb9fa12d801784a6::cn:Example Corp Release Signing
+```
+
+**The root** is named by the fingerprint of its public key, in the long
+or short form [Key fingerprints](#key-fingerprints) defines. A name
+means nothing without the authority that issued it, and the authority
+is named by its key because nothing else about it is its own: anyone
+can make a root with the same distinguished name, and a label a
+verifier gives its trust roots means something else in the next
+verifier. Only the holder of the key can issue under its fingerprint,
+so the principal names the same signer wherever it is read. The legacy
+id of a key is too short for this and is not accepted.
+
+```
+$ openssl x509 -in root.pem -pubkey -noout | openssl pkey -pubin -outform der | sha256sum
+```
+
+The fingerprint is of the key, not of the certificate, so it survives a
+root that is reissued or cross-signed with the same key.
+
+**The name** is one name of the certificate, written with its kind:
+
+| Kind     | Name                                                             |
+| -------- | ---------------------------------------------------------------- |
+| `dns`    | A DNS name among the subject alternative names.                  |
+| `email`  | An email address among them.                                     |
+| `uri`    | A URI among them.                                                |
+| `ip`     | An IP address among them.                                        |
+| `cn`     | The common name of the subject, when there are none of the above. |
+
+A certificate with several names yields one identity for each, all
+under the same root. DNS names are written in lowercase, as they compare
+without regard to case; the other names are written as the certificate
+has them. The distinguished name of the subject is a record, not a name,
+and is not part of the principal.
+
+The identities of a signer are only made from a chain as it is
+validated, and the root they name is one of the roots the verifier
+trusts, never a certificate the chain brought with it.
+
+The trust roots a verifier is configured with decide whether a chain
+validates at all. The principal then records which root it validated
+to, so a policy does not depend on what else the verifier trusts.
+
+A verifier may be configured to trust an intermediate, with or without
+the root above it. The signer is named under every trusted certificate
+its chain passes through, so a certificate issued by an intermediate
+that is trusted along with its root has two principals for each name:
+
+```text
+x509::sha256:<root key>::email:release@example.com
+x509::sha256:<intermediate key>::email:release@example.com
+```
+
+A policy that pins the root accepts what any authority under it issued;
+one that pins the intermediate, only what that authority issued. What a
+signer is called does not depend on how the file of trusted certificates
+was put together, and never on the certificates a signature brings with
+it: those help build the chain and name nobody.
 
 ## Spec — principal + matcher semantics
 
@@ -364,6 +439,7 @@ ref:id         ref:id                              (no matchers possible)
 spiffe://…     spiffe://…                          (no matchers)
 spiffe://…     spiffe(svidMatch=regex)::pattern    (rich, single-slot)
 spiffe://…     spiffe(trustDomainMatch=exact,pathMatch=glob)::td::path  (rich, two-slot)
+x509::…        x509::…                             (no matchers)
 ```
 
 ```go

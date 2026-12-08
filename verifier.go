@@ -14,10 +14,12 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sirupsen/logrus"
 
+	api "github.com/policylabs/signer/api/v1"
 	"github.com/policylabs/signer/bundle"
 	"github.com/policylabs/signer/dsse"
 	"github.com/policylabs/signer/key"
 	"github.com/policylabs/signer/options"
+	pkiverifier "github.com/policylabs/signer/pki/verifier"
 	"github.com/policylabs/signer/sigstore"
 	spiffeverifier "github.com/policylabs/signer/spiffe/verifier"
 )
@@ -83,11 +85,27 @@ func NewVerifier(fnOpts ...options.VerifierOptFunc) *Verifier {
 		}
 	}
 
+	// Wire the PKI verifier when certificates of a PKI are trusted. It
+	// validates timestamps with the same trusted material, loaded only
+	// when a bundle carries one.
+	var pv *pkiverifier.Verifier
+	if len(opts.TrustedCertificatesPEM) > 0 || opts.TrustedCertificatesPath != "" {
+		built, err := pkiverifier.NewFromOptions(&opts.PKIVerification, tsaMaterialLoader(rootsData))
+		if err != nil {
+			// Not fatal, as with the other trust material. Without the
+			// verifier, bundles signed under the PKI do not verify.
+			logrus.Errorf("building pki verifier: %v", err)
+		} else {
+			pv = built
+		}
+	}
+
 	bv := bundle.New(bundleOpts...)
 	return &Verifier{
 		Options:        opts,
 		bundleVerifier: bv,
 		dsseVerifier:   &dsse.DefaultVerifier{},
+		pkiVerifier:    pv,
 	}
 }
 
@@ -95,6 +113,10 @@ type Verifier struct {
 	Options        options.Verifier
 	bundleVerifier bundle.Verifier
 	dsseVerifier   dsse.Verifier
+
+	// pkiVerifier, when set, verifies the bundles signed with a
+	// certificate that is neither sigstore's nor a SPIFFE SVID.
+	pkiVerifier *pkiverifier.Verifier
 }
 
 // VerifyBundle verifies a signed bundle containing a dsse envelope
@@ -116,13 +138,24 @@ func (v *Verifier) VerifyInlineBundle(bundleContents []byte, fnOpts ...options.V
 	return v.VerifyParsedBundle(bndl, fnOpts...)
 }
 
-// VerifyParsedBundle verifies a sigstore bundle with the provided options
+// VerifyParsedBundle verifies a sigstore bundle with the provided options.
+//
+// Its result describes a sigstore or SPIFFE signer. A bundle signed
+// under a PKI the verifier trusts has X.509 identities, which the result
+// cannot carry: such a bundle is an error here, wrapping
+// api.ErrUnverifiable, and verifies with VerifyStatement.
 func (v *Verifier) VerifyParsedBundle(bndl *sbundle.Bundle, fnOpts ...options.VerificationOptFunc) (*verify.VerificationResult, error) {
 	opts := v.Options.Verification
 	for _, fn := range fnOpts {
 		if err := fn(&opts); err != nil {
 			return nil, err
 		}
+	}
+
+	if v.pkiVerifier != nil && pkiverifier.Handles(bndl) {
+		return nil, api.UnverifiableError(
+			"bundle is signed with a PKI certificate, whose signer this result cannot describe: verify it with VerifyStatement", nil,
+		)
 	}
 
 	// This needs to change to a single verify call

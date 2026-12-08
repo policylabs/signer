@@ -27,7 +27,9 @@ import (
 // sigstore.DefaultRoots make it the baseline verifier even with no
 // user flags. Keys is Active when --key is provided. SPIFFE is
 // Active when --spiffe-trust-bundle is provided (or
-// SPIFFE_TRUST_BUNDLE env var, or programmatic TrustBundlePEM).
+// SPIFFE_TRUST_BUNDLE env var, or programmatic TrustBundlePEM). PKI is
+// Active when --pki-trusted-certs is provided (or programmatic
+// TrustedCertificatesPEM).
 //
 // Typical use:
 //
@@ -41,6 +43,7 @@ type VerifierSet struct {
 	Keys     *KeysVerify
 	Sigstore *SigstoreVerifySet
 	Spiffe   *SpiffeVerifySet
+	PKI      *PKIVerifySet
 
 	config *command.OptionsSetConfig
 }
@@ -48,13 +51,14 @@ type VerifierSet struct {
 var _ command.OptionsSet = (*VerifierSet)(nil)
 
 // DefaultVerifierSet builds a VerifierSet with every child constructed
-// under its conventional flag prefix ("sigstore", "spiffe"; KeysVerify
+// under its conventional flag prefix ("sigstore", "spiffe", "pki"; KeysVerify
 // uses bare --key).
 func DefaultVerifierSet() *VerifierSet {
 	return &VerifierSet{
 		Keys:     DefaultKeysVerify(),
 		Sigstore: DefaultSigstoreVerifySet("sigstore"),
 		Spiffe:   DefaultSpiffeVerifySet("spiffe"),
+		PKI:      DefaultPKIVerifySet("pki"),
 	}
 }
 
@@ -71,7 +75,7 @@ func (v *VerifierSet) Config() *command.OptionsSetConfig {
 }
 
 // AddFlags registers every non-nil child's flags. Order is fixed
-// (keys → sigstore → spiffe) so --help output is stable across runs.
+// (keys → sigstore → spiffe → pki) so --help output is stable across runs.
 func (v *VerifierSet) AddFlags(cmd *cobra.Command) {
 	if v.Keys != nil {
 		v.Keys.AddFlags(cmd)
@@ -81,6 +85,9 @@ func (v *VerifierSet) AddFlags(cmd *cobra.Command) {
 	}
 	if v.Spiffe != nil {
 		v.Spiffe.AddFlags(cmd)
+	}
+	if v.PKI != nil {
+		v.PKI.AddFlags(cmd)
 	}
 }
 
@@ -104,6 +111,11 @@ func (v *VerifierSet) Validate() error {
 			errs = append(errs, err)
 		}
 	}
+	if v.PKI != nil && v.PKI.Active() {
+		if err := v.PKI.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -111,7 +123,8 @@ func (v *VerifierSet) Validate() error {
 // target. Children write disjoint fields (KeysVerify →
 // Verification.PubKeys; SigstoreVerifySet → SigstoreRoots*;
 // SpiffeVerifySet → Verification.TrustRoots* + ExpectedTrustDomain
-// + ExpectedPath*) so the order they're applied in does not matter.
+// + ExpectedPath*; PKIVerifySet → Verification.TrustedCertificates*
+// + RequireTimestamp) so the order they're applied in does not matter.
 // Inactive children are skipped.
 func (v *VerifierSet) ApplyToVerifier(target *Verifier) error {
 	if target == nil {
@@ -129,6 +142,11 @@ func (v *VerifierSet) ApplyToVerifier(target *Verifier) error {
 	}
 	if v.Spiffe != nil && v.Spiffe.Active() {
 		if err := v.Spiffe.ApplyToVerifier(target); err != nil {
+			return err
+		}
+	}
+	if v.PKI != nil && v.PKI.Active() {
+		if err := v.PKI.ApplyToVerifier(target); err != nil {
 			return err
 		}
 	}
