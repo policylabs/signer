@@ -562,3 +562,110 @@ func TestVerifyRequireCodeSigning(t *testing.T) {
 	_, err = v.Verify(withChain(t, signed, leafFor(x509.ExtKeyUsageServerAuth), p.issuing))
 	require.ErrorIs(t, err, api.ErrVerificationFailed)
 }
+
+// messageBundle returns a bundle that carries a signature of a message
+// in place of a DSSE envelope, the way a signature of an artifact
+// travels: the digest of the message and the signature of the key over
+// it, with the certificates.
+func messageBundle(t *testing.T, k *key.Private, message []byte, leaf *x509.Certificate, intermediates ...*x509.Certificate) *sbundle.Bundle {
+	t.Helper()
+	digest := sha256.Sum256(message)
+	sig, err := key.NewSigner().SignDigest(k, digest[:])
+	require.NoError(t, err)
+	return edit(t, sign(t, k, leaf, intermediates...), func(pb *protobundle.Bundle) {
+		pb.Content = &protobundle.Bundle_MessageSignature{
+			MessageSignature: &protocommon.MessageSignature{
+				MessageDigest: &protocommon.HashOutput{
+					Algorithm: protocommon.HashAlgorithm_SHA2_256,
+					Digest:    digest[:],
+				},
+				Signature: sig,
+			},
+		}
+	})
+}
+
+// A bundle with the signature of a message verifies against the digest
+// it carries, and names the signer as one with an envelope does.
+func TestVerifyMessageSignature(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	k := generate(t)
+	bndl := messageBundle(t, k, []byte("an artifact"), p.leaf(t, k), p.issuing)
+
+	res, err := newVerifier(t, trusting(p.root)).Verify(bndl)
+	require.NoError(t, err)
+	require.Equal(t, []string{"x509::" + fingerprint(p.root) + "::email:release@example.com"}, principals(res.Identities))
+
+	message := func(change func(*protocommon.MessageSignature)) *sbundle.Bundle {
+		return edit(t, bndl, func(pb *protobundle.Bundle) { change(pb.GetMessageSignature()) })
+	}
+	other := sha256.Sum256([]byte("another artifact"))
+	signed := sha256.Sum256([]byte("an artifact"))
+	strangerSig, err := key.NewSigner().SignDigest(generate(t), signed[:])
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		bndl *sbundle.Bundle
+		opts verifier.Options
+	}{
+		"the digest of another message": {
+			bndl: message(func(m *protocommon.MessageSignature) { m.MessageDigest.Digest = other[:] }),
+		},
+		"a digest of another hash": {
+			bndl: message(func(m *protocommon.MessageSignature) {
+				m.MessageDigest.Algorithm = protocommon.HashAlgorithm_SHA2_384
+			}),
+		},
+		"a digest of the wrong size": {
+			bndl: message(func(m *protocommon.MessageSignature) { m.MessageDigest.Digest = other[:16] }),
+		},
+		"no digest": {
+			bndl: message(func(m *protocommon.MessageSignature) { m.MessageDigest = nil }),
+		},
+		"no signature": {
+			bndl: message(func(m *protocommon.MessageSignature) { m.Signature = nil }),
+		},
+		"the signature of another key": {
+			bndl: message(func(m *protocommon.MessageSignature) { m.Signature = strangerSig }),
+		},
+		"another pki": {
+			bndl: bndl, opts: trusting(newPKI(t).root),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := tc.opts
+			if opts.TrustedCertificates == nil {
+				opts = trusting(p.root)
+			}
+			res, err := newVerifier(t, opts).Verify(tc.bndl)
+			require.ErrorIs(t, err, api.ErrVerificationFailed)
+			require.Nil(t, res)
+		})
+	}
+}
+
+// An Ed25519 key signs the message and not a digest of it, so the
+// bundle alone cannot say whether its signature is good.
+func TestVerifyMessageSignatureEd25519(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	k := generate(t, key.WithKeyType(key.ED25519))
+	message := []byte("an artifact")
+	sig, err := key.NewSigner().SignMessage(k, message)
+	require.NoError(t, err)
+	digest := sha256.Sum256(message)
+	bndl := edit(t, sign(t, k, p.leaf(t, k), p.issuing), func(pb *protobundle.Bundle) {
+		pb.Content = &protobundle.Bundle_MessageSignature{
+			MessageSignature: &protocommon.MessageSignature{
+				MessageDigest: &protocommon.HashOutput{Algorithm: protocommon.HashAlgorithm_SHA2_256, Digest: digest[:]},
+				Signature:     sig,
+			},
+		}
+	})
+
+	res, err := newVerifier(t, trusting(p.root)).Verify(bndl)
+	require.ErrorIs(t, err, api.ErrUnverifiable)
+	require.Nil(t, res)
+}

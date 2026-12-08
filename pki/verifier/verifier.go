@@ -10,6 +10,7 @@
 package verifier
 
 import (
+	"crypto"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/pem"
@@ -19,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
+	sdsse "github.com/sigstore/protobuf-specs/gen/pb-go/dsse"
 	sbundle "github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 
@@ -253,18 +256,11 @@ func (v *Verifier) validationTime(bndl *sbundle.Bundle) (time.Time, []*root.Time
 	return time.Time{}, nil, nil
 }
 
-// verifySignature checks that a signature of the DSSE envelope of the
-// bundle verifies against the key of the leaf, the way the key was to
-// sign: with the hash that goes with its kind and size.
+// verifySignature checks that the signature of the bundle verifies
+// against the key of the leaf, the way the key was to sign: with the
+// hash that goes with its kind and size. The bundle wraps a DSSE
+// envelope or a message signature.
 func verifySignature(bndl *sbundle.Bundle, leaf *x509.Certificate) error {
-	env := bndl.GetDsseEnvelope()
-	if env == nil {
-		return api.VerificationFailedError("bundle has no DSSE envelope", nil)
-	}
-	if len(env.GetSignatures()) == 0 {
-		return api.VerificationFailedError("DSSE envelope has no signatures", nil)
-	}
-
 	der, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
 	if err != nil {
 		return api.VerificationFailedError("certificate carries a public key that cannot be used", err)
@@ -272,6 +268,80 @@ func verifySignature(bndl *sbundle.Bundle, leaf *x509.Certificate) error {
 	pub, err := key.NewParser().ParsePublicKey(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 	if err != nil {
 		return api.VerificationFailedError("certificate carries a public key that cannot be used", err)
+	}
+
+	switch {
+	case bndl.GetDsseEnvelope() != nil:
+		return verifyEnvelope(bndl.GetDsseEnvelope(), pub)
+	case bndl.GetMessageSignature() != nil:
+		return verifyMessageSignature(bndl.GetMessageSignature(), pub)
+	default:
+		return api.VerificationFailedError("bundle wraps neither a DSSE envelope nor a message signature", nil)
+	}
+}
+
+// messageDigestHashes are the hashes a message signature may carry the
+// digest of its message in.
+var messageDigestHashes = map[protocommon.HashAlgorithm]crypto.Hash{
+	protocommon.HashAlgorithm_SHA2_256: crypto.SHA256,
+	protocommon.HashAlgorithm_SHA2_384: crypto.SHA384,
+	protocommon.HashAlgorithm_SHA2_512: crypto.SHA512,
+}
+
+// verifyMessageSignature checks the signature of a message against the
+// digest of the message that the bundle carries. The message itself is
+// not in the bundle: what verifies is that the holder of the key signed
+// that digest, and it is for the caller to check that the digest is the
+// one of the artifact it has.
+//
+// The digest has to be made with the hash the key signs with. An Ed25519
+// key signs the message and not a digest of it, so its signature cannot
+// be checked from the bundle alone.
+func verifyMessageSignature(msg *protocommon.MessageSignature, pub *key.Public) error {
+	if len(msg.GetSignature()) == 0 {
+		return api.VerificationFailedError("message signature has no signature", nil)
+	}
+	digest := msg.GetMessageDigest()
+	if len(digest.GetDigest()) == 0 {
+		return api.VerificationFailedError("message signature carries no digest to verify against", nil)
+	}
+	if pub.Type == key.ED25519 {
+		return api.UnverifiableError(
+			"an ed25519 signature is over the message, which the bundle does not carry", nil,
+		)
+	}
+	hash, ok := messageDigestHashes[digest.GetAlgorithm()]
+	if !ok {
+		return api.VerificationFailedError(
+			fmt.Sprintf("message digest algorithm %s is not supported", digest.GetAlgorithm()), nil,
+		)
+	}
+	if hash != pub.HashType {
+		return api.VerificationFailedError(fmt.Sprintf(
+			"message digest is %s, the key of the certificate signs %s digests", hash, pub.HashType,
+		), nil)
+	}
+	if len(digest.GetDigest()) != hash.Size() {
+		return api.VerificationFailedError(
+			fmt.Sprintf("message digest is not the size of a %s digest", hash), nil,
+		)
+	}
+
+	ok, err := key.NewVerifier().VerifyDigest(pub, digest.GetDigest(), msg.GetSignature())
+	if err != nil {
+		return api.VerificationFailedError("verifying message signature", err)
+	}
+	if !ok {
+		return api.VerificationFailedError("the signature does not verify against the key of the certificate", nil)
+	}
+	return nil
+}
+
+// verifyEnvelope checks that a signature of the DSSE envelope verifies
+// against the key.
+func verifyEnvelope(env *sdsse.Envelope, pub *key.Public) error {
+	if len(env.GetSignatures()) == 0 {
+		return api.VerificationFailedError("DSSE envelope has no signatures", nil)
 	}
 
 	res, err := (&dsse.DefaultVerifier{}).RunVerification(

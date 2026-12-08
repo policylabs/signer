@@ -87,8 +87,18 @@ has no `spiffe://` URI). The verifier then:
 2. builds a chain from the certificate up to one of the trusted
    certificates, through the intermediates of the bundle, with every
    certificate valid at that time;
-3. checks the signature of the DSSE envelope against the key of the
-   certificate.
+3. checks the signature against the key of the certificate.
+
+The bundle wraps a DSSE envelope, which is what this library signs, or
+the signature of a message: the signature of an artifact that another
+tool made with the key and its certificate. A message signature is
+checked against the digest of the message that the bundle carries. The
+message is not in the bundle, so what verifies is that the holder of the
+key signed that digest: the caller compares it with the digest of the
+artifact it has. The digest has to be made with the hash the key signs
+with (SHA-256 for a P-256 or an RSA key). An Ed25519 key signs the
+message itself, so its message signatures cannot be checked from the
+bundle and are reported as unverifiable.
 
 `VerifyStatement` reports the signer as X.509 identities.
 `VerifyBundle` and `VerifyParsedBundle` return the result of the
