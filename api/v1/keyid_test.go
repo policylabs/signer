@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/policylabs/signer/key"
 )
 
 // The fingerprints of the ed25519 SSH key fixture of the key package,
@@ -198,5 +200,77 @@ func TestMatchesKeyIdentitySSHHasNoOtherForm(t *testing.T) {
 	require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: sshTestFingerprint}))
 	for _, id := range []string{longTestFingerprint, shortTestFingerprint, legacyTestFingerprint} {
 		require.False(t, sv.MatchesKeyIdentity(&IdentityKey{Id: id}), id)
+	}
+}
+
+// A signer whose key has no fingerprint of its format is reported with
+// the long form of its fingerprint, which is what its principal carries.
+func TestIdentityKeyFromPublicFingerprint(t *testing.T) {
+	t.Parallel()
+	pub, err := key.NewParser().ParsePublicKey([]byte(plainTestKey))
+	require.NoError(t, err)
+
+	signer := &Identity{Key: IdentityKeyFromPublic(pub)}
+	require.Equal(t, longTestFingerprint, signer.GetKey().GetId())
+
+	// It answers to the three forms.
+	sv := &SignatureVerification{Identities: []*Identity{signer}}
+	for _, id := range []string{longTestFingerprint, shortTestFingerprint, legacyTestFingerprint} {
+		require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: id}), id)
+	}
+}
+
+// The principal of a key signer carries the long fingerprint and
+// round-trips.
+func TestKeyPrincipalFingerprint(t *testing.T) {
+	t.Parallel()
+	pub, err := key.NewParser().ParsePublicKey([]byte(otherPlainTestKey))
+	require.NoError(t, err)
+	fingerprint := pub.Fingerprint()
+	require.Equal(t, keyIDLong, classifyKeyID(fingerprint))
+
+	signer := &Identity{Key: IdentityKeyFromPublic(pub)}
+	principal := signer.Principal()
+	require.Equal(t, "key::ecdsa-sha2-nistp256::"+fingerprint, principal)
+
+	parsed, err := NewIdentityFromPrincipal(principal)
+	require.NoError(t, err)
+	require.Equal(t, fingerprint, parsed.GetKey().GetId())
+	require.Equal(t, "ecdsa-sha2-nistp256", parsed.GetKey().GetType())
+	require.Equal(t, principal, parsed.Principal())
+
+	spec, err := NewIdentityFromSpec(principal)
+	require.NoError(t, err)
+	require.Equal(t, principal, spec.Spec())
+}
+
+// Normalizing an identity that carries a key names it by the long form
+// of its fingerprint.
+func TestNormalizeFingerprint(t *testing.T) {
+	t.Parallel()
+	ik := &IdentityKey{Data: plainTestKey}
+	require.NoError(t, ik.Normalize())
+	require.Equal(t, longTestFingerprint, ik.GetId())
+}
+
+// An expectation that carries the key and no id finds its signer
+// whichever form the signer is reported with, the key or no key.
+func TestMatchesKeyIdentityByData(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		signer  *IdentityKey
+		matches bool
+	}{
+		"legacy id alone":        {&IdentityKey{Id: legacyTestFingerprint}, true},
+		"short fingerprint":      {&IdentityKey{Id: shortTestFingerprint}, true},
+		"long fingerprint alone": {&IdentityKey{Id: longTestFingerprint}, true},
+		"another legacy id":      {&IdentityKey{Id: "5be34774cae03891"}, false},
+		"ssh fingerprint":        {&IdentityKey{Id: sshTestFingerprint}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sv := &SignatureVerification{Identities: []*Identity{{Key: tc.signer}}}
+			require.Equal(t, tc.matches, sv.MatchesKeyIdentity(&IdentityKey{Data: plainTestKey}))
+		})
 	}
 }

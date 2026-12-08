@@ -598,17 +598,28 @@ func (sv *SignatureVerification) MatchesKeyIdentity(keyIdentity *IdentityKey) bo
 
 // keyCheck builds a per-signer check from an expected key identity.
 // Normalize (legacy Data → Id derivation) runs once up front on a clone.
+//
+// An expectation that names its key by an id is matched by that id. One
+// that carries the key and no id is matched by any form of the
+// fingerprint of the key, so that it also finds a signer reported with
+// the legacy id alone.
 func keyCheck(keyIdentity *IdentityKey) (func(*Identity) bool, bool) {
 	ki := keyIdentity
+	derived := false
 	if ki.GetId() == "" && ki.GetData() != "" {
 		cloned, ok := proto.Clone(keyIdentity).(*IdentityKey)
 		if ok {
 			_ = cloned.Normalize() //nolint:errcheck // best effort
 			ki = cloned
+			derived = true
 		}
 	}
 
 	id := strings.TrimSpace(ki.GetId())
+	expectedIDs := []string{id}
+	if derived {
+		expectedIDs = keyIDForms(id, ki.GetData())
+	}
 	keyType := strings.TrimSpace(ki.GetType())
 	signingFP := strings.TrimSpace(ki.GetSigningFingerprint())
 	idMatch := ki.GetIdMatch()
@@ -629,7 +640,9 @@ func keyCheck(keyIdentity *IdentityKey) (func(*Identity) bool, bool) {
 		signerSubFP := strings.TrimSpace(signerKeyData.GetSigningFingerprint())
 		signerType := strings.TrimSpace(signerKeyData.GetType())
 
-		if id != "" && !slices.ContainsFunc(signerIDs, func(s string) bool { return keyIDsEqual(id, s) }) {
+		if id != "" && !slices.ContainsFunc(signerIDs, func(s string) bool {
+			return slices.ContainsFunc(expectedIDs, func(e string) bool { return keyIDsEqual(e, s) })
+		}) {
 			return false
 		}
 		if idMatch != nil && !slices.ContainsFunc(signerIDs, func(s string) bool { return matchString(idMatch, s) }) {

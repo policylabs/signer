@@ -140,7 +140,11 @@ func TestVerifyStatementDSSE(t *testing.T) {
 			assert.Len(t, sig.GetIdentities(), tc.wantIDs)
 			if tc.wantStatus == api.VerificationStatus_VERIFIED {
 				assert.Empty(t, sig.GetError())
-				assert.Equal(t, rightKey.ID(), sig.GetIdentities()[0].GetKey().GetId())
+				// The signer is reported with the fingerprint of the key,
+				// and still answers to its legacy id.
+				assert.Equal(t, rightKey.Fingerprint(), sig.GetIdentities()[0].GetKey().GetId())
+				assert.True(t, ver.MatchesIdentity(&api.Identity{Key: &api.IdentityKey{Id: rightKey.Fingerprint()}}))
+				assert.True(t, ver.MatchesIdentity(&api.Identity{Key: &api.IdentityKey{Id: rightKey.ShortFingerprint()}}))
 				assert.True(t, ver.MatchesIdentity(&api.Identity{Key: &api.IdentityKey{Id: rightKey.ID()}}))
 			} else {
 				assert.NotEmpty(t, sig.GetError())

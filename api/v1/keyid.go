@@ -118,21 +118,34 @@ func keyIDsEqual(a, b string) bool {
 	return strings.EqualFold(a, b)
 }
 
-// keySignerIDs returns the ids a verified key signer answers to: its id
-// and signing fingerprint and, for a key that has no fingerprint of its
-// format, the other forms of the fingerprint of the key.
+// keySignerIDs returns the ids a verified key signer answers to: its
+// signing fingerprint and every form of its id.
+func keySignerIDs(signer *IdentityKey) []string {
+	ids := keyIDForms(signer.GetId(), signer.GetData())
+	if fp := strings.TrimSpace(signer.GetSigningFingerprint()); fp != "" && !slices.Contains(ids, fp) {
+		ids = append(ids, fp)
+	}
+	return ids
+}
+
+// keyIDForms returns the forms of the fingerprint a key id is one of,
+// the id first. A key that has no fingerprint of its format is named by
+// the long, short and legacy forms of its fingerprint.
 //
 // A long fingerprint gives its short form. The rest (the long form of a
-// signer reported with a legacy id, the legacy id of one reported with a
-// fingerprint) cannot be derived from an id and is computed from the key
-// the signer carries in its data, when the data is the key the id names.
+// legacy id, the legacy id of a fingerprint) cannot be derived from an
+// id and is computed from the key in data, when data holds the key the
+// id names.
 //
-// A signer named by the fingerprint of an SSH or a GPG key answers to
-// nothing else: the key under it has other fingerprints, but the signer
-// is reported with the one of the format its key was loaded in.
-func keySignerIDs(signer *IdentityKey) []string {
-	id := strings.TrimSpace(signer.GetId())
-	ids := make([]string, 0, 5)
+// The fingerprint of an SSH or a GPG key has no other form: the key
+// under it has other fingerprints, but it is named by the one of the
+// format it was loaded in.
+func keyIDForms(id, data string) []string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	ids := make([]string, 0, 4)
 	add := func(candidates ...string) {
 		for _, c := range candidates {
 			if c != "" && !slices.Contains(ids, c) {
@@ -140,10 +153,9 @@ func keySignerIDs(signer *IdentityKey) []string {
 			}
 		}
 	}
-	add(id, strings.TrimSpace(signer.GetSigningFingerprint()))
+	add(id)
 
-	kind := classifyKeyID(id)
-	switch kind {
+	switch classifyKeyID(id) {
 	case keyIDSSH, keyIDGPG, keyIDMalformed:
 		return ids
 	case keyIDLong:
@@ -152,10 +164,10 @@ func keySignerIDs(signer *IdentityKey) []string {
 	case keyIDOther, keyIDShort, keyIDLegacy:
 	}
 
-	if id == "" || signer.GetData() == "" {
+	if data == "" {
 		return ids
 	}
-	provider, err := key.NewParser().ParsePublicKeyProvider([]byte(signer.GetData()))
+	provider, err := key.NewParser().ParsePublicKeyProvider([]byte(data))
 	if err != nil {
 		return ids
 	}
@@ -165,7 +177,7 @@ func keySignerIDs(signer *IdentityKey) []string {
 	}
 	forms := []string{pub.Fingerprint(), pub.ShortFingerprint(), pub.ID()}
 	if !slices.ContainsFunc(forms, func(form string) bool { return keyIDsEqual(form, id) }) {
-		// The data is not the key the signer is named after.
+		// The data is not the key the id names.
 		return ids
 	}
 	add(forms...)

@@ -115,7 +115,7 @@ func (v *Verifier) verifyEnvelopeStatement(art *EnvelopeArtifact, fnOpts ...opti
 	for _, k := range res.Keys {
 		ids = append(ids, &api.Identity{
 			Key: &api.IdentityKey{
-				Id:                 k.ID(),
+				Id:                 k.Fingerprint(),
 				Type:               string(k.Scheme),
 				Data:               k.Data,
 				SigningFingerprint: k.SigningKeyFingerprint,

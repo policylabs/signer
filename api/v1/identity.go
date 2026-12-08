@@ -811,7 +811,7 @@ func IdentityKeyFromPublic(pub *key.Public) *IdentityKey {
 		return nil
 	}
 	return &IdentityKey{
-		Id:                 pub.ID(),
+		Id:                 pub.Fingerprint(),
 		Type:               string(pub.Scheme),
 		Data:               pub.Data,
 		SigningFingerprint: pub.SigningKeyFingerprint,
@@ -841,7 +841,7 @@ func (ik *IdentityKey) Normalize() error {
 	}
 
 	if ik.GetId() == "" {
-		ik.Id = pub.ID()
+		ik.Id = pub.Fingerprint()
 	}
 
 	return nil
