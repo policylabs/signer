@@ -85,6 +85,25 @@ instance to sign with, though it comes first, and naming it as one
 alone has no sigstore instance: sigstore bundles are then
 `UNVERIFIABLE`, which is how to switch sigstore off.
 
+## Timestamps
+
+The timestamp of a bundle is validated with the timestamp authorities
+of every entry of the file, sigstore instances and timestamp
+authorities alone, wherever they are in it. A timestamp from any of
+them is trusted. Taking an entry out of the file stops trusting its
+authority.
+
+The trusted root of every entry is resolved to collect them, the first
+time a bundle carries a timestamp. If one cannot be resolved the
+verification does not conclude: a timestamp of that entry's authority
+would otherwise be reported as one that does not verify.
+
+This is how SPIFFE bundles have their timestamps validated. Sigstore
+bundles are verified against one sigstore instance at a time, with that
+instance's own authorities.
+
+## Loading
+
 A file with an entry that breaks the rules of its kind, or with a kind
 that is not one of the two, does not load. The error names the entry.
 

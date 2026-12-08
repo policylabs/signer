@@ -148,10 +148,11 @@ Code references:
 
 ## Limitations / future work
 
-- **Single TSA source.** Both the sign-time TSA URL and the verify-time
-  TSA trust root come from the embedded sigstore-roots. There's
-  currently no way to point either at a private TSA. Tracked as a
-  follow-up in the SPIFFE deferred-work list.
+- **The sign-time TSA is the one of the first entry.** The TSA asked
+  for the timestamp when signing is the one of the first entry of the
+  roots file. Verification trusts the timestamp authorities of every
+  entry, including a private TSA added as an entry of its own: see
+  [the roots file](roots-file.md).
 - **No threshold / quorum.** Any single verifying timestamp is enough.
   sigstore-go has `VerifySignedTimestampWithThreshold` but we don't
   expose a knob for it; SPIFFE bundles typically carry one timestamp
