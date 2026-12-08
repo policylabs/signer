@@ -257,10 +257,16 @@ func (v *Verifier) sigstoreTrustedRoots() ([]*root.TrustedRoot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsing sigstore roots: %w", err)
 	}
-	roots := make([]*root.TrustedRoot, 0, len(parsed.Roots))
+	// The transparency logs and certificate authorities are those of the
+	// sigstore instances. A timestamp authority alone has neither.
+	instances := parsed.SigstoreInstances()
+	if len(instances) == 0 {
+		return nil, errors.New("no sigstore instance in roots configuration")
+	}
+	roots := make([]*root.TrustedRoot, 0, len(instances))
 	var errs []error
-	for i := range parsed.Roots {
-		tr, err := parsed.Roots[i].TrustedRoot()
+	for _, instance := range instances {
+		tr, err := instance.TrustedRoot()
 		if err != nil {
 			errs = append(errs, err)
 			continue

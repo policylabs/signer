@@ -111,30 +111,30 @@ func (c *SigstoreCommon) LoadRoots() error {
 	return nil
 }
 
-// Instance returns the InstanceConfig whose ID matches name. When name
-// is empty, returns the first instance in file order (Roots[0]).
+// Instance returns the sigstore instance whose ID matches name. When
+// name is empty, returns the first sigstore instance in file order. An
+// entry of the roots file that is a timestamp authority alone is not a
+// sigstore instance: it is never the default, and naming it is an error.
 func (c *SigstoreCommon) Instance(name string) (*sigstore.InstanceConfig, error) {
 	if err := c.LoadRoots(); err != nil {
 		return nil, err
 	}
-	if name == "" {
-		return &c.loaded.Roots[0], nil
-	}
-	for i := range c.loaded.Roots {
-		if c.loaded.Roots[i].ID == name {
-			return &c.loaded.Roots[i], nil
-		}
-	}
-	return nil, fmt.Errorf("sigstore instance %q not found in roots configuration", name)
+	return c.loaded.SigstoreInstance(name)
 }
 
-// Instances returns every parsed instance configuration, in file order.
-// Returns nil if LoadRoots failed.
+// Instances returns the configuration of every sigstore instance, in
+// file order. Entries that are a timestamp authority alone are left
+// out. Returns nil if LoadRoots failed.
 func (c *SigstoreCommon) Instances() []sigstore.InstanceConfig {
 	if err := c.LoadRoots(); err != nil {
 		return nil
 	}
-	return c.loaded.Roots
+	found := c.loaded.SigstoreInstances()
+	instances := make([]sigstore.InstanceConfig, 0, len(found))
+	for _, instance := range found {
+		instances = append(instances, *instance)
+	}
+	return instances
 }
 
 // SigstoreSign is the OptionsSet for the signing side of a sigstore

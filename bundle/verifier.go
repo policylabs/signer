@@ -38,9 +38,12 @@ func WithSigstoreRootsData(data []byte) BundleOptsFunc {
 		// resolves the instance's trusted root, which can go to TUF over
 		// the network, and a verifier that only ever checks key or SPIFFE
 		// signatures must never pay for that.
-		for i := range roots.Roots {
+		//
+		// Only sigstore instances verify sigstore bundles. An entry that
+		// is a timestamp authority alone is left out.
+		for _, conf := range roots.SigstoreInstances() {
 			v.Verifiers = append(v.Verifiers, &lazyVerifier{
-				conf:  &roots.Roots[i],
+				conf:  conf,
 				build: v.BuildSigstoreVerifier,
 			})
 		}

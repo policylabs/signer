@@ -168,11 +168,14 @@ func (v *Verifier) VerifyParsedDSSE(env *sdsse.Envelope, keys []key.PublicKeyPro
 
 // tsaMaterialLoader returns a closure the SPIFFE verifier can call
 // lazily to obtain the TrustedMaterial used for RFC 3161 timestamp
-// validation. The closure parses the supplied sigstore-roots, fetches
-// the trusted root via TUF (cached locally by sigstore-go after the
-// first call), and constructs the TrustedRoot from the proto-JSON the
-// TUF refresh returns. Mirrors the same pattern bundle/verifier.go
-// uses for the sigstore path so behavior and caching are consistent.
+// validation: the timestamp authorities of every entry of the roots
+// file, sigstore instances and timestamp authorities alone. See
+// sigstore.SigstoreRoots.TimestampTrust.
+//
+// Each trusted root is resolved the way the sigstore path resolves it
+// (embedded when fresh, TUF otherwise, cached by the process), so
+// behavior and caching are consistent. An entry that carries its
+// trusted root needs no network at all.
 //
 // The closure is invoked at most once per Verifier and only when a
 // bundle that actually carries timestamps is presented, so verifiers
@@ -186,10 +189,6 @@ func tsaMaterialLoader(rootsData []byte) func() (root.TrustedMaterial, error) {
 		if len(parsed.Roots) == 0 {
 			return nil, errors.New("no sigstore instances in roots configuration")
 		}
-		tr, err := parsed.Roots[0].TrustedRoot()
-		if err != nil {
-			return nil, fmt.Errorf("resolving trusted root: %w", err)
-		}
-		return tr, nil
+		return parsed.TimestampTrust()
 	}
 }

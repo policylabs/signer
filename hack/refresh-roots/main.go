@@ -73,6 +73,12 @@ func run(args []string) error {
 	var errs []error
 	for i := range roots.Roots {
 		inst := &roots.Roots[i]
+		// Only the entries that get their trusted root from a TUF
+		// repository have one to refresh.
+		if inst.InlineTrustedRoot != nil || inst.IsTSAOnly() {
+			fmt.Printf("skipping %q: it carries its own trusted root\n", inst.ID)
+			continue
+		}
 		fmt.Printf("refreshing trusted root for %q via TUF (%s)...\n", inst.ID, inst.TufRootURL)
 
 		trData, gerr := tuf.GetRoot(&inst.TufOptions)
