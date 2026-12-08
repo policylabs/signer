@@ -5,8 +5,10 @@ package options
 
 import (
 	"crypto/sha256"
+	"crypto/x509"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 
@@ -143,6 +145,31 @@ type PKIVerification struct {
 	// timestamp. Without it such a signature verifies for as long as
 	// its certificate is valid.
 	RequireTimestamp bool
+}
+
+// Certificates returns the trusted certificates the options name, those
+// inline and then those of the file. Anything that is not a certificate
+// is an error, and so is a file that holds none.
+func (p *PKIVerification) Certificates() ([]*x509.Certificate, error) {
+	trusted, err := ParsePEMCertificates(p.TrustedCertificatesPEM)
+	if err != nil {
+		return nil, fmt.Errorf("reading trusted certificates: %w", err)
+	}
+	if p.TrustedCertificatesPath == "" {
+		return trusted, nil
+	}
+	data, err := os.ReadFile(p.TrustedCertificatesPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading trusted certificates: %w", err)
+	}
+	fromFile, err := ParsePEMCertificates(data)
+	if err != nil {
+		return nil, fmt.Errorf("reading trusted certificates from %q: %w", p.TrustedCertificatesPath, err)
+	}
+	if len(fromFile) == 0 {
+		return nil, fmt.Errorf("%q holds no certificate", p.TrustedCertificatesPath)
+	}
+	return append(trusted, fromFile...), nil
 }
 
 // WithPKITrustedCertificatesPEM sets the PEM-encoded certificates PKI

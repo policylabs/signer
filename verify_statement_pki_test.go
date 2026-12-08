@@ -10,6 +10,8 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -117,6 +119,21 @@ func TestVerifyStatementPKI(t *testing.T) {
 		res, err := trustingPKI(pki.root).VerifyParsedBundle(bndl)
 		require.ErrorIs(t, err, api.ErrUnverifiable)
 		require.Nil(t, res)
+	})
+
+	t.Run("the trust comes from the flags", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "roots.pem")
+		require.NoError(t, os.WriteFile(file, certPEM(pki.root), 0o600))
+		set := options.DefaultVerifierSet()
+		set.PKI.TrustedCertificatePaths = []string{file}
+		require.NoError(t, set.Validate())
+		v, err := NewVerifierFromSet(set)
+		require.NoError(t, err)
+		res, err := v.VerifyStatement(&BundleArtifact{Bundle: bndl})
+		require.NoError(t, err)
+		require.Equal(t, api.VerificationStatus_VERIFIED, res.GetSignature().GetStatus(), res.GetSignature().GetError())
+		require.Equal(t, principal, res.GetSignature().GetIdentities()[0].Principal())
 	})
 
 	t.Run("trusted certificates that cannot be read trust nothing", func(t *testing.T) {

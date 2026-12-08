@@ -10,13 +10,11 @@
 package verifier
 
 import (
-	"bytes"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -107,52 +105,15 @@ func NewFromOptions(opts *options.PKIVerification, loader func() (root.TrustedMa
 	if opts == nil {
 		return nil, errors.New("pki verifier: no options")
 	}
-	trusted, err := parseCertificates(opts.TrustedCertificatesPEM)
+	trusted, err := opts.Certificates()
 	if err != nil {
-		return nil, fmt.Errorf("pki verifier: reading trusted certificates: %w", err)
-	}
-	if opts.TrustedCertificatesPath != "" {
-		data, err := os.ReadFile(opts.TrustedCertificatesPath)
-		if err != nil {
-			return nil, fmt.Errorf("pki verifier: reading trusted certificates: %w", err)
-		}
-		fromFile, err := parseCertificates(data)
-		if err != nil {
-			return nil, fmt.Errorf("pki verifier: reading trusted certificates from %q: %w", opts.TrustedCertificatesPath, err)
-		}
-		if len(fromFile) == 0 {
-			return nil, fmt.Errorf("pki verifier: %q holds no certificate", opts.TrustedCertificatesPath)
-		}
-		trusted = append(trusted, fromFile...)
+		return nil, fmt.Errorf("pki verifier: %w", err)
 	}
 	return New(Options{
 		TrustedCertificates: trusted,
 		TSAMaterialLoader:   loader,
 		RequireTimestamp:    opts.RequireTimestamp,
 	})
-}
-
-// parseCertificates reads the certificates of a PEM document. A block
-// that is not a certificate is refused: a file of trusted certificates
-// that holds something else is not what its owner thinks it is.
-func parseCertificates(data []byte) ([]*x509.Certificate, error) {
-	var certs []*x509.Certificate
-	for len(bytes.TrimSpace(data)) > 0 {
-		var block *pem.Block
-		block, data = pem.Decode(data)
-		if block == nil {
-			return nil, errors.New("data is not PEM")
-		}
-		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("unexpected %q block: only certificates are expected", block.Type)
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("parsing certificate: %w", err)
-		}
-		certs = append(certs, cert)
-	}
-	return certs, nil
 }
 
 // fulcioExtensions is the arc of the certificate extensions Fulcio

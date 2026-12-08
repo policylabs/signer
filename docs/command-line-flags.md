@@ -22,6 +22,7 @@ runtime types in the top-level `signer` package.
 | `SigstoreVerifySet`  | verify | sigstore bundle                  |
 | `SpiffeSignSet`      | sign   | X.509-SVID + sigstore bundle     |
 | `SpiffeVerifySet`    | verify | X.509-SVID-signed bundle         |
+| `PKIVerifySet`       | verify | bundle signed with a PKI certificate |
 
 **Bundled sets** compose every per-backend set behind one cobra command:
 
@@ -142,6 +143,26 @@ credentials from `Options` alone, so callers must additionally call
 `SpiffeVerifySet.Active()` is true when any trust-bundle source is
 configured: the flag, the env var, or programmatic `TrustBundlePEM`.
 
+### `PKIVerifySet` — `options.DefaultPKIVerifySet("pki")`
+
+Verifies bundles signed with a key and a certificate from an
+organization's own PKI (`--signing-cert` on the signing side). See
+[X.509 identities](identity-matching.md#x509-identities).
+
+| Flag | Repeatable | Description |
+| --- | --- | --- |
+| `--pki-trusted-certs`     | yes | path to a PEM file of certificates to trust: roots of the PKI, or intermediates to trust as they are |
+| `--pki-require-timestamp` | no  | refuse signatures that carry no trusted timestamp (default `false`) |
+
+A signer is named under the key of every trusted certificate its chain
+passes through, so the files decide what a policy can pin. A file that
+holds anything but certificates fails `Validate`.
+
+`PKIVerifySet.Active()` is true when certificates are configured, by
+the flag or programmatic `TrustedCertificatesPEM`. It is also true when
+`--pki-require-timestamp` is given alone, which `Validate` reports as
+an error.
+
 ## Bundled sets
 
 ### `SignerSet` — `options.DefaultSignerSet()`
@@ -179,7 +200,8 @@ explicit `--signing-backend`, resolution fails — pass
 Has no own flags — it just registers every per-backend verify set's
 flags. `Validate` and `ApplyToVerifier` consult only the children
 that are `Active()`. A user verifying a sigstore-only bundle leaves
-`--key` and `--spiffe-trust-bundle` unset and gets no errors.
+`--key`, `--spiffe-trust-bundle` and `--pki-trusted-certs` unset and
+gets no errors.
 
 ## Example
 
