@@ -330,3 +330,79 @@ func TestX509IdentitiesThroughTwoIntermediates(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, under(root, issuingCA), principals(ends))
 }
+
+// A usage that is required has to be named by the leaf itself and
+// allowed by the authorities above it.
+func TestExtKeyUsage(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	codeSigning := WithExtKeyUsage(x509.ExtKeyUsageCodeSigning)
+
+	leafFor := func(parent *x509.Certificate, parentKey *ecdsa.PrivateKey, usages ...x509.ExtKeyUsage) *x509.Certificate {
+		return certify(t, &x509.Certificate{
+			EmailAddresses: []string{"release@example.com"},
+			ExtKeyUsage:    usages,
+		}, newKey(t), parent, parentKey)
+	}
+
+	// An authority that only issues for TLS.
+	tlsOnly := authority("TLS Issuing CA")
+	tlsOnly.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	tlsKey := newKey(t)
+	tlsCA := certify(t, tlsOnly, tlsKey, p.root, p.rootKey)
+
+	for name, tc := range map[string]struct {
+		leaf  *x509.Certificate
+		inter *x509.Certificate
+		ok    bool
+	}{
+		"code signing": {
+			leaf: leafFor(p.inter, p.interKey, x509.ExtKeyUsageCodeSigning), inter: p.inter, ok: true,
+		},
+		"code signing among others": {
+			leaf:  leafFor(p.inter, p.interKey, x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageCodeSigning),
+			inter: p.inter, ok: true,
+		},
+		"tls": {
+			leaf: leafFor(p.inter, p.interKey, x509.ExtKeyUsageServerAuth), inter: p.inter,
+		},
+		"no usage at all": {
+			leaf: leafFor(p.inter, p.interKey), inter: p.inter,
+		},
+		"any usage": {
+			leaf: leafFor(p.inter, p.interKey, x509.ExtKeyUsageAny), inter: p.inter,
+		},
+		"code signing under an authority for tls": {
+			leaf: leafFor(tlsCA, tlsKey, x509.ExtKeyUsageCodeSigning), inter: tlsCA,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// Whatever it is for, it validates when nothing is required.
+			require.NoError(t, Verify(rootPool(p.root), tc.leaf, WithIntermediates(tc.inter)))
+			ids, err := X509Identities(pool(p.root), tc.leaf, WithIntermediates(tc.inter))
+			require.NoError(t, err)
+			require.Len(t, ids, 1)
+
+			err = Verify(rootPool(p.root), tc.leaf, WithIntermediates(tc.inter), codeSigning)
+			ids, idErr := X509Identities(pool(p.root), tc.leaf, WithIntermediates(tc.inter), codeSigning)
+			if tc.ok {
+				require.NoError(t, err)
+				require.NoError(t, idErr)
+				require.Len(t, ids, 1)
+				return
+			}
+			require.Error(t, err)
+			require.Error(t, idErr)
+			require.Empty(t, ids)
+		})
+	}
+}
+
+func rootPool(certs ...*x509.Certificate) *x509.CertPool {
+	p := x509.NewCertPool()
+	for _, c := range certs {
+		p.AddCert(c)
+	}
+	return p
+}

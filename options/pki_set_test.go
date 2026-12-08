@@ -39,6 +39,14 @@ func TestPKIVerifySetFlags(t *testing.T) {
 	require.Len(t, certs, 3)
 	require.NotEmpty(t, v.SigstoreRootsData, "the sigstore roots are kept")
 
+	// Requiring code signing is an option of the library, not a flag.
+	require.False(t, v.RequireCodeSigning)
+	require.Nil(t, cmd.PersistentFlags().Lookup("pki-require-code-signing"))
+	var target Verification
+	require.NoError(t, WithPKIRequireCodeSigning(true)(&target))
+	require.NoError(t, set.ApplyTo(&target))
+	require.True(t, target.RequireCodeSigning, "the flags leave it as the program set it")
+
 	// Without a prefix the flags are bare.
 	bare := &cobra.Command{Use: "test"}
 	DefaultPKIVerifySet("").AddFlags(bare)

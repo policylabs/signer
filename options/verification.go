@@ -145,6 +145,13 @@ type PKIVerification struct {
 	// timestamp. Without it such a signature verifies for as long as
 	// its certificate is valid.
 	RequireTimestamp bool
+
+	// RequireCodeSigning refuses a certificate that was not issued for
+	// code signing: its extended key usages have to name code signing,
+	// and the authorities above it have to allow it. Without it a
+	// certificate verifies whatever it was issued for. A certificate
+	// that names no extended key usage is refused too when this is set.
+	RequireCodeSigning bool
 }
 
 // Certificates returns the trusted certificates the options name, those
@@ -195,6 +202,16 @@ func WithPKITrustedCertificatesFile(path string) VerificationOptFunc {
 func WithPKIRequireTimestamp(require bool) VerificationOptFunc {
 	return func(v *Verification) error {
 		v.RequireTimestamp = require
+		return nil
+	}
+}
+
+// WithPKIRequireCodeSigning refuses, or accepts again, PKI signatures
+// made with a certificate that was not issued for code signing. See
+// PKIVerification.RequireCodeSigning.
+func WithPKIRequireCodeSigning(require bool) VerificationOptFunc {
+	return func(v *Verification) error {
+		v.RequireCodeSigning = require
 		return nil
 	}
 }

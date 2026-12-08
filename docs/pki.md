@@ -130,6 +130,28 @@ Timestamps are validated with the timestamp authorities of every entry
 of the roots file, resolved the first time a bundle carries one. With
 the embedded roots those are sigstore's and GitHub's.
 
+## Requiring code signing
+
+A PKI issues certificates for more than signing. By default the
+verifier does not ask what a certificate was issued for: many internal
+authorities issue signing certificates that say nothing about it.
+
+A program can require it:
+
+```go
+v := signer.NewVerifier(func(o *options.Verifier) {
+    o.TrustedCertificatesPath = "roots.pem"
+    o.RequireCodeSigning = true
+})
+```
+
+The certificate then has to name code signing among its extended key
+usages, and every authority above it that names usages has to name it
+too. A certificate that names no usage is refused, and so is one that
+names only "any": the requirement is that the certificate says it is for
+code signing. There is no command-line flag for this; it is an option
+of the library (`options.WithPKIRequireCodeSigning`).
+
 ## A timestamp authority of your own
 
 The roots file (`--sigstore-roots`) says which timestamp authorities are
@@ -192,5 +214,6 @@ asks the organization's, which comes first.
 - **Revocation.** Neither CRLs nor OCSP are consulted. A certificate
   that was revoked verifies until it expires, and with a timestamp from
   before it expired, afterwards too.
-- **Key usage.** Any extended key usage is accepted. A certificate
-  issued for TLS verifies the same as one issued for code signing.
+- **Key usage, unless asked.** Any extended key usage is accepted by
+  default, so a certificate issued for TLS verifies the same as one
+  issued for code signing. See [Requiring code signing](#requiring-code-signing).

@@ -51,6 +51,14 @@ type Options struct {
 	// the certificate is valid, with nothing to say when in that time
 	// it was made.
 	RequireTimestamp bool
+
+	// RequireCodeSigning refuses a certificate that is not one for code
+	// signing: its extended key usages have to name code signing, and
+	// the authorities above it have to allow it. Without it a
+	// certificate verifies whatever it was issued for, one for TLS the
+	// same as one for signing. A certificate that names no extended key
+	// usage is refused too when this is set.
+	RequireCodeSigning bool
 }
 
 // Result is what a verified bundle tells about its signer.
@@ -113,6 +121,7 @@ func NewFromOptions(opts *options.PKIVerification, loader func() (root.TrustedMa
 		TrustedCertificates: trusted,
 		TSAMaterialLoader:   loader,
 		RequireTimestamp:    opts.RequireTimestamp,
+		RequireCodeSigning:  opts.RequireCodeSigning,
 	})
 }
 
@@ -191,10 +200,11 @@ func (v *Verifier) Verify(bndl *sbundle.Bundle) (*Result, error) {
 		return nil, err
 	}
 
-	x509IDs, err := certchain.X509Identities(
-		v.opts.TrustedCertificates, leaf,
-		certchain.WithIntermediates(chain[1:]...), certchain.WithTime(at),
-	)
+	chainOpts := []certchain.Option{certchain.WithIntermediates(chain[1:]...), certchain.WithTime(at)}
+	if v.opts.RequireCodeSigning {
+		chainOpts = append(chainOpts, certchain.WithExtKeyUsage(x509.ExtKeyUsageCodeSigning))
+	}
+	x509IDs, err := certchain.X509Identities(v.opts.TrustedCertificates, leaf, chainOpts...)
 	if err != nil {
 		return nil, api.VerificationFailedError("chain verification failed", err)
 	}

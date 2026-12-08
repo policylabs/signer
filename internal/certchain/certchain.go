@@ -108,6 +108,7 @@ type Option func(*verifyOptions)
 type verifyOptions struct {
 	intermediates []*x509.Certificate
 	at            time.Time
+	usage         *x509.ExtKeyUsage
 }
 
 // WithIntermediates adds certificates the chain may be built through,
@@ -127,10 +128,23 @@ func WithTime(at time.Time) Option {
 	}
 }
 
+// WithExtKeyUsage requires the leaf to be a certificate for the usage.
+// The leaf has to name the usage itself among its extended key usages: a
+// certificate that names none, which is one for any usage, does not
+// pass, and neither does one that names only "any". The certificates
+// above it have to allow the usage too, the way crypto/x509 checks it:
+// an intermediate that names usages has to name this one.
+func WithExtKeyUsage(usage x509.ExtKeyUsage) Option {
+	return func(o *verifyOptions) {
+		o.usage = &usage
+	}
+}
+
 // Verify builds a chain up to one of the roots from the leaf, through
 // the intermediates given, with every certificate in it valid at the
-// time asked for. Any extended key usage is accepted: what a leaf may be
-// used for is the caller's to judge.
+// time asked for. Any extended key usage is accepted unless one is
+// required with WithExtKeyUsage: what a leaf may be used for is the
+// caller's to judge.
 func Verify(roots *x509.CertPool, leaf *x509.Certificate, opts ...Option) error {
 	_, err := verifiedChains(roots, leaf, opts)
 	return err
@@ -209,10 +223,19 @@ func verifiedChains(roots *x509.CertPool, leaf *x509.Certificate, opts []Option)
 	for _, c := range o.intermediates {
 		intermediates.AddCert(c)
 	}
+	usages := []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
+	if o.usage != nil {
+		// crypto/x509 takes a leaf that names no usage for one that has
+		// them all. A usage that is required has to be there.
+		if !slices.Contains(leaf.ExtKeyUsage, *o.usage) {
+			return nil, errors.New("certificate does not name the extended key usage required of it")
+		}
+		usages = []x509.ExtKeyUsage{*o.usage}
+	}
 	return leaf.Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: intermediates,
-		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+		KeyUsages:     usages,
 		CurrentTime:   o.at,
 	})
 }

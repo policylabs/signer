@@ -506,3 +506,59 @@ func TestVerifyRequireTimestamp(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Time.Equal(at))
 }
+
+// A certificate verifies whatever it was issued for unless code signing
+// is required of it. Then it has to say so itself.
+func TestVerifyRequireCodeSigning(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	k := generate(t)
+	pub, err := k.PublicKey()
+	require.NoError(t, err)
+	leafFor := func(usages ...x509.ExtKeyUsage) *x509.Certificate {
+		return certify(t, &x509.Certificate{
+			EmailAddresses: []string{"release@example.com"},
+			KeyUsage:       x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:    usages,
+		}, pub.Key, p.issuing, p.issuingKey)
+	}
+	signed := sign(t, k, p.leaf(t, k), p.issuing)
+
+	strict := trusting(p.root)
+	strict.RequireCodeSigning = true
+
+	for name, tc := range map[string]struct {
+		leaf *x509.Certificate
+		ok   bool
+	}{
+		"code signing":    {leaf: leafFor(x509.ExtKeyUsageCodeSigning), ok: true},
+		"tls":             {leaf: leafFor(x509.ExtKeyUsageServerAuth)},
+		"no usage at all": {leaf: leafFor()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bndl := withChain(t, signed, tc.leaf, p.issuing)
+
+			_, err := newVerifier(t, trusting(p.root)).Verify(bndl)
+			require.NoError(t, err, "nothing is required by default")
+
+			res, err := newVerifier(t, strict).Verify(bndl)
+			if tc.ok {
+				require.NoError(t, err)
+				require.Len(t, res.Identities, 1)
+				return
+			}
+			require.ErrorIs(t, err, api.ErrVerificationFailed)
+			require.Nil(t, res)
+		})
+	}
+
+	// The option of the verifier comes from the options it is built with.
+	v, err := verifier.NewFromOptions(&options.PKIVerification{
+		TrustedCertificatesPEM: toPEM(p.root),
+		RequireCodeSigning:     true,
+	}, nil)
+	require.NoError(t, err)
+	_, err = v.Verify(withChain(t, signed, leafFor(x509.ExtKeyUsageServerAuth), p.issuing))
+	require.ErrorIs(t, err, api.ErrVerificationFailed)
+}
