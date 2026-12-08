@@ -172,13 +172,26 @@ func TestSigstoreSignAddFlags(t *testing.T) {
 	t.Run("hides-oidc-when-configured", func(t *testing.T) {
 		t.Parallel()
 		s := DefaultSigstoreSign(nil)
-		require.True(t, s.HideOIDCOptions, "default should hide OIDC")
+		s.HideOIDCOptions = true
 		cmd := &cobra.Command{Use: "test"}
 		s.AddFlags(cmd)
 
 		f := cmd.PersistentFlags().Lookup("oidc-client-id")
 		require.NotNil(t, f)
 		require.True(t, f.Hidden, "OIDC flag should be hidden")
+	})
+
+	t.Run("oidc-not-hidden-by-default", func(t *testing.T) {
+		t.Parallel()
+		s := DefaultSigstoreSign(nil)
+		require.False(t, s.HideOIDCOptions, "the tiers keep the OIDC flags out of the short help")
+		cmd := &cobra.Command{Use: "test"}
+		s.AddFlags(cmd)
+		for _, name := range []string{"oidc-client-id", "oidc-redirect-url", "oidc-client-secret", "oidc-token-file"} {
+			f := cmd.PersistentFlags().Lookup(name)
+			require.NotNil(t, f)
+			require.False(t, f.Hidden, "--%s must not be hidden", name)
+		}
 	})
 
 	t.Run("flag-prefix-applies-to-all", func(t *testing.T) {

@@ -173,7 +173,14 @@ type SigstoreSign struct {
 	// sts.Ordered).
 	STSProviders []string
 
-	// HideOIDCOptions marks the --oidc-* flags as hidden on the CLI.
+	// HideOIDCOptions takes the --oidc-* flags out of every help of
+	// the CLI, --help-all included. It is off by default: the flags are
+	// advanced, as most of the set, and a program with the tiered help
+	// of the command package leaves them out of the short help on its
+	// own.
+	//
+	// Deprecated: use the tiered help (command.InstallTieredHelp), and
+	// command.Demote or command.Promote to move a flag.
 	HideOIDCOptions bool
 
 	// ManagedTimestamp, when true, suppresses registration of the
@@ -219,7 +226,6 @@ func DefaultSigstoreSign(common *SigstoreCommon) *SigstoreSign {
 		OIDCRedirectURL: "http://localhost:0/auth/callback",
 		RekorAppend:     true,
 		Timestamp:       true,
-		HideOIDCOptions: true,
 	}
 }
 

@@ -95,8 +95,11 @@ The default constructor namespaces every flag under `sigstore-`. Pass
 | `--sigstore-disable-sts`        | skip the STS token exchange |
 | `--sigstore-sts-providers`      | STS providers to get ambient credentials from, in the order to try them (`actions`, `gitlab`, `gcp`; default: all, in that order). No other provider is consulted. Cannot be combined with `--sigstore-disable-sts` |
 
-The OIDC flags are hidden by default (the embedded defaults work for
-the public sigstore instance); flip `HideOIDCOptions` to surface them.
+The OIDC flags are advanced, as most of the set: the embedded defaults
+work for the public sigstore instance. A program with the tiered help
+shows them with `--help-all` or `--help-all=sigstore`; see
+[Keeping the help short](#keeping-the-help-short). `HideOIDCOptions`,
+which takes them out of every help, is off by default and deprecated.
 
 `BuildSigner()` resolves the chosen instance from the roots file and
 returns an `*options.Signer` ready for `Backend = BackendSigstore`.

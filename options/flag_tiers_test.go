@@ -48,14 +48,13 @@ func TestSignerSetFlagTiers(t *testing.T) {
 	} {
 		require.NotContains(t, help, flag+" ")
 	}
-	require.Contains(t, help, "11 more flags not shown: keys (4), signing (1), sigstore (4), spiffe (2).")
+	require.Contains(t, help, "15 more flags not shown: keys (4), signing (1), sigstore (8), spiffe (2).")
 
 	// Every flag is there when asked for, and those of a group alone.
-	// The OIDC flags are not counted: the bundled set hides them for
-	// good (HideOIDCOptions).
 	all := helpOf(t, DefaultSignerSet(), "--help-all")
 	require.Contains(t, all, "--signing-cert-chain")
 	require.Contains(t, all, "--sigstore-rekor-append")
+	require.Contains(t, all, "--sigstore-oidc-token-file")
 	require.Contains(t, all, "--spiffe-socket")
 	require.NotContains(t, all, "not shown")
 
