@@ -3,7 +3,12 @@
 
 package v1
 
-import "strings"
+import (
+	"slices"
+	"strings"
+
+	"github.com/policylabs/signer/key"
+)
 
 // keyIDKind is the kind of fingerprint a key id is. Nothing in an id
 // says it: its shape does. See docs/principals.md.
@@ -111,6 +116,60 @@ func keyIDsEqual(a, b string) bool {
 		return valueA == valueB
 	}
 	return strings.EqualFold(a, b)
+}
+
+// keySignerIDs returns the ids a verified key signer answers to: its id
+// and signing fingerprint and, for a key that has no fingerprint of its
+// format, the other forms of the fingerprint of the key.
+//
+// A long fingerprint gives its short form. The rest (the long form of a
+// signer reported with a legacy id, the legacy id of one reported with a
+// fingerprint) cannot be derived from an id and is computed from the key
+// the signer carries in its data, when the data is the key the id names.
+//
+// A signer named by the fingerprint of an SSH or a GPG key answers to
+// nothing else: the key under it has other fingerprints, but the signer
+// is reported with the one of the format its key was loaded in.
+func keySignerIDs(signer *IdentityKey) []string {
+	id := strings.TrimSpace(signer.GetId())
+	ids := make([]string, 0, 5)
+	add := func(candidates ...string) {
+		for _, c := range candidates {
+			if c != "" && !slices.Contains(ids, c) {
+				ids = append(ids, c)
+			}
+		}
+	}
+	add(id, strings.TrimSpace(signer.GetSigningFingerprint()))
+
+	kind := classifyKeyID(id)
+	switch kind {
+	case keyIDSSH, keyIDGPG, keyIDMalformed:
+		return ids
+	case keyIDLong:
+		hash, _ := splitKeyID(id)
+		add(strings.ToLower(hash[:keyIDShortLen]))
+	case keyIDOther, keyIDShort, keyIDLegacy:
+	}
+
+	if id == "" || signer.GetData() == "" {
+		return ids
+	}
+	provider, err := key.NewParser().ParsePublicKeyProvider([]byte(signer.GetData()))
+	if err != nil {
+		return ids
+	}
+	pub, err := provider.PublicKey()
+	if err != nil {
+		return ids
+	}
+	forms := []string{pub.Fingerprint(), pub.ShortFingerprint(), pub.ID()}
+	if !slices.ContainsFunc(forms, func(form string) bool { return keyIDsEqual(form, id) }) {
+		// The data is not the key the signer is named after.
+		return ids
+	}
+	add(forms...)
+	return ids
 }
 
 func isHex(s string) bool {

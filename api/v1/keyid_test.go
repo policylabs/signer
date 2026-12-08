@@ -91,3 +91,112 @@ func TestValidateKeyMalformedID(t *testing.T) {
 		})
 	}
 }
+
+// plainTestKey is the key the test fingerprints are of: the public key
+// of the ed25519 SSH key fixture, as a PEM public key.
+const plainTestKey = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAIchz9DGDLaE5Yyk/ipR0RmlzXVzUqkR1rwRWdeJFAmA=\n-----END PUBLIC KEY-----\n"
+
+// otherPlainTestKey is another key.
+const otherPlainTestKey = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEXkyL5IFxz/Hg6DwUy0HBumXcMxt9\nnQSECAK6r262hPwIzjd6LpE7IPlUbwgheE87vU8EUE9tsS02MShFZGo1gg==\n-----END PUBLIC KEY-----\n"
+
+func exactID(id string) *IdentityKey {
+	return &IdentityKey{IdMatch: &StringMatcher{Kind: &StringMatcher_Exact{Exact: id}}}
+}
+
+// A signer whose key has no fingerprint of its format answers to every
+// form of its fingerprint, whichever one it is reported with.
+func TestMatchesKeyIdentityFingerprintForms(t *testing.T) {
+	t.Parallel()
+	hash := strings.TrimPrefix(longTestFingerprint, "sha256:")
+	const otherLong = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+	type expectation struct {
+		id      *IdentityKey
+		matches bool
+	}
+	for name, tc := range map[string]struct {
+		signer *IdentityKey
+		cases  map[string]expectation
+	}{
+		"reported with the legacy id, carrying the key": {
+			signer: &IdentityKey{Id: legacyTestFingerprint, Type: "ed25519", Data: plainTestKey},
+			cases: map[string]expectation{
+				"legacy":             {&IdentityKey{Id: legacyTestFingerprint}, true},
+				"short":              {&IdentityKey{Id: shortTestFingerprint}, true},
+				"long":               {&IdentityKey{Id: longTestFingerprint}, true},
+				"long in uppercase":  {&IdentityKey{Id: strings.ToUpper(longTestFingerprint)}, true},
+				"long and type":      {&IdentityKey{Id: longTestFingerprint, Type: "ed25519"}, true},
+				"long, wrong type":   {&IdentityKey{Id: longTestFingerprint, Type: "rsassa-pkcs1v15"}, false},
+				"hash without label": {&IdentityKey{Id: hash}, false},
+				"another long":       {&IdentityKey{Id: otherLong}, false},
+				"the key":            {&IdentityKey{Data: plainTestKey}, true},
+				"another key":        {&IdentityKey{Data: otherPlainTestKey}, false},
+				"long matcher":       {exactID(longTestFingerprint), true},
+				"short matcher":      {exactID(shortTestFingerprint), true},
+				"legacy matcher":     {exactID(legacyTestFingerprint), true},
+				"another matcher":    {exactID(otherLong), false},
+			},
+		},
+		"reported with the long fingerprint, carrying the key": {
+			signer: &IdentityKey{Id: longTestFingerprint, Data: plainTestKey},
+			cases: map[string]expectation{
+				"legacy":  {&IdentityKey{Id: legacyTestFingerprint}, true},
+				"short":   {&IdentityKey{Id: shortTestFingerprint}, true},
+				"long":    {&IdentityKey{Id: longTestFingerprint}, true},
+				"the key": {&IdentityKey{Data: plainTestKey}, true},
+			},
+		},
+		// The short form is the start of the long one. The legacy id
+		// cannot be had from either.
+		"reported with the long fingerprint alone": {
+			signer: &IdentityKey{Id: longTestFingerprint},
+			cases: map[string]expectation{
+				"legacy": {&IdentityKey{Id: legacyTestFingerprint}, false},
+				"short":  {&IdentityKey{Id: shortTestFingerprint}, true},
+				"long":   {&IdentityKey{Id: longTestFingerprint}, true},
+			},
+		},
+		"reported with the legacy id alone": {
+			signer: &IdentityKey{Id: legacyTestFingerprint},
+			cases: map[string]expectation{
+				"legacy": {&IdentityKey{Id: legacyTestFingerprint}, true},
+				"short":  {&IdentityKey{Id: shortTestFingerprint}, false},
+				"long":   {&IdentityKey{Id: longTestFingerprint}, false},
+			},
+		},
+		// Data that is not the key the id names lends the signer no
+		// other fingerprint.
+		"carrying another key": {
+			signer: &IdentityKey{Id: "5be34774cae03891", Data: plainTestKey},
+			cases: map[string]expectation{
+				"its id":                {&IdentityKey{Id: "5be34774cae03891"}, true},
+				"long of the data":      {&IdentityKey{Id: longTestFingerprint}, false},
+				"short of the data":     {&IdentityKey{Id: shortTestFingerprint}, false},
+				"legacy id of the data": {&IdentityKey{Id: legacyTestFingerprint}, false},
+			},
+		},
+	} {
+		for caseName, c := range tc.cases {
+			t.Run(name+"/"+caseName, func(t *testing.T) {
+				t.Parallel()
+				sv := &SignatureVerification{Identities: []*Identity{{Key: tc.signer}}}
+				require.Equal(t, c.matches, sv.MatchesKeyIdentity(c.id))
+			})
+		}
+	}
+}
+
+// A signer that used an SSH key is named by the fingerprint of the SSH
+// key alone: the same key has a long fingerprint as a PEM public key,
+// which is not this signer's.
+func TestMatchesKeyIdentitySSHHasNoOtherForm(t *testing.T) {
+	t.Parallel()
+	signer := sshSigner(t)
+	require.NotEmpty(t, signer.GetKey().GetData())
+	sv := &SignatureVerification{Identities: []*Identity{signer}}
+
+	require.True(t, sv.MatchesKeyIdentity(&IdentityKey{Id: sshTestFingerprint}))
+	for _, id := range []string{longTestFingerprint, shortTestFingerprint, legacyTestFingerprint} {
+		require.False(t, sv.MatchesKeyIdentity(&IdentityKey{Id: id}), id)
+	}
+}

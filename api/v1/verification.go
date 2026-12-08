@@ -571,9 +571,12 @@ func matchString(m *StringMatcher, value string) bool {
 // MatchesKeyIdentity returns true if one of the verified signatures was
 // performed with the specified key. Matching rules:
 //
-//   - Id (required via legacy field OR IdMatch): compared against both
-//     the signer's primary key Id and its signing subkey fingerprint —
-//     an expected identity can name a GPG signer by either. Legacy Id
+//   - Id (required via legacy field OR IdMatch): compared against the
+//     ids the signer answers to. A GPG signer answers to its primary
+//     key Id and to its signing subkey fingerprint. A signer whose key
+//     has no fingerprint of its format answers to the long, short and
+//     legacy forms of its fingerprint, whichever it is reported with,
+//     when it carries the key or the forms can be derived. Legacy Id
 //     is case-insensitive, except for the hash of an SSH fingerprint
 //     ("SHA256:..."), which is compared exactly; IdMatch follows its
 //     StringMatcher configuration.
@@ -622,16 +625,14 @@ func keyCheck(keyIdentity *IdentityKey) (func(*Identity) bool, bool) {
 			return false
 		}
 
-		signerID := strings.TrimSpace(signerKeyData.GetId())
+		signerIDs := keySignerIDs(signerKeyData)
 		signerSubFP := strings.TrimSpace(signerKeyData.GetSigningFingerprint())
 		signerType := strings.TrimSpace(signerKeyData.GetType())
 
-		if id != "" {
-			if !keyIDsEqual(id, signerID) && !keyIDsEqual(id, signerSubFP) {
-				return false
-			}
+		if id != "" && !slices.ContainsFunc(signerIDs, func(s string) bool { return keyIDsEqual(id, s) }) {
+			return false
 		}
-		if idMatch != nil && !matchString(idMatch, signerID) && !matchString(idMatch, signerSubFP) {
+		if idMatch != nil && !slices.ContainsFunc(signerIDs, func(s string) bool { return matchString(idMatch, s) }) {
 			return false
 		}
 		if keyType != "" && signerType != "" && signerType != keyType {
