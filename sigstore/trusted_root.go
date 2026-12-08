@@ -251,8 +251,8 @@ func loadTrustedRootOverride(o *trustedRootOptions) (*root.TrustedRoot, bool, er
 }
 
 // resolveInstance selects the InstanceConfig for which we will resolve the roots
-// ehich is the one whose ID matches WithInstance(), or Roots[0] when no ID was
-// specified in the options.
+// ehich is the one whose ID matches WithInstance(), or the first sigstore
+// instance when no ID was specified in the options.
 func resolveInstance(o *trustedRootOptions) (*InstanceConfig, error) {
 	roots := o.roots
 	if roots == nil {
@@ -265,8 +265,11 @@ func resolveInstance(o *trustedRootOptions) (*InstanceConfig, error) {
 	if len(roots.Roots) == 0 {
 		return nil, errors.New("no sigstore instances configured")
 	}
+	// The default is the first sigstore instance: a timestamp authority
+	// ahead of it in the file is not one. An entry asked for by its id
+	// is returned whatever it is.
 	if o.instanceID == "" {
-		return &roots.Roots[0], nil
+		return roots.SigstoreInstance("")
 	}
 	for i := range roots.Roots {
 		if roots.Roots[i].ID == o.instanceID {

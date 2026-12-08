@@ -103,11 +103,14 @@ func (so *Signer) ParseRoots() error {
 		return fmt.Errorf("invalid root data: %w", err)
 	}
 
-	if len(roots.Roots) == 0 {
-		return fmt.Errorf("no root configuration found")
+	// The signer signs with the first sigstore instance. An entry that
+	// is a timestamp authority alone is not one.
+	instance, err := roots.SigstoreInstance("")
+	if err != nil {
+		return fmt.Errorf("no root configuration found: %w", err)
 	}
 
-	so.Instance = roots.Roots[0].Instance
+	so.Instance = instance.Instance
 	so.parsedRoots = true
 	return nil
 }

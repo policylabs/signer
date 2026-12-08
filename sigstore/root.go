@@ -66,6 +66,51 @@ type InstanceConfig struct {
 	Instance
 }
 
+// SigstoreInstances returns the entries that are sigstore instances, in
+// file order. They are the only entries sigstore bundles are verified
+// against and the only ones to sign with: a timestamp authority alone is
+// never among them.
+func (r *SigstoreRoots) SigstoreInstances() []*InstanceConfig {
+	if r == nil {
+		return nil
+	}
+	instances := make([]*InstanceConfig, 0, len(r.Roots))
+	for i := range r.Roots {
+		if r.Roots[i].IsSigstore() {
+			instances = append(instances, &r.Roots[i])
+		}
+	}
+	return instances
+}
+
+// SigstoreInstance returns the sigstore instance with the id, or the
+// first in file order when the id is empty. An entry that is not a
+// sigstore instance is not found by its id: it is reported as what it
+// is.
+func (r *SigstoreRoots) SigstoreInstance(id string) (*InstanceConfig, error) {
+	if id == "" {
+		instances := r.SigstoreInstances()
+		if len(instances) == 0 {
+			return nil, errors.New("no sigstore instance in roots configuration")
+		}
+		return instances[0], nil
+	}
+	if r != nil {
+		for i := range r.Roots {
+			if r.Roots[i].ID != id {
+				continue
+			}
+			if !r.Roots[i].IsSigstore() {
+				return nil, fmt.Errorf(
+					"roots entry %q is not a sigstore instance (kind %q)", id, r.Roots[i].EffectiveKind(),
+				)
+			}
+			return &r.Roots[i], nil
+		}
+	}
+	return nil, fmt.Errorf("sigstore instance %q not found in roots configuration", id)
+}
+
 // ParseRootsFile parses a sigstore roots file
 func ParseRootsFile(path string) (*SigstoreRoots, error) {
 	data, err := os.ReadFile(path)

@@ -5,6 +5,7 @@ package sigstore
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -206,5 +207,58 @@ func TestParseRootsSigstoreInlineTrustedRoot(t *testing.T) {
 	// An entry with neither an embedded TUF root nor a trusted root of
 	// its own has nowhere to get one, as before.
 	_, err = ParseRoots(rootsWith(t, map[string]any{"id": "private"}))
+	require.Error(t, err)
+}
+
+// A timestamp authority is not a sigstore instance, wherever it is in
+// the file: it is never the default and cannot be asked for as one.
+func TestSigstoreInstances(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/roots-tsa-first.json")
+	require.NoError(t, err)
+	roots, err := ParseRoots(data)
+	require.NoError(t, err)
+	require.Len(t, roots.Roots, 3)
+	require.True(t, roots.Roots[0].IsTSAOnly())
+
+	instances := roots.SigstoreInstances()
+	require.Len(t, instances, 2)
+	require.Equal(t, "sigstore", instances[0].ID)
+	require.Equal(t, "github", instances[1].ID)
+	require.Same(t, &roots.Roots[1], instances[0], "the instances are the entries, not copies")
+
+	first, err := roots.SigstoreInstance("")
+	require.NoError(t, err)
+	require.Equal(t, "sigstore", first.ID)
+
+	github, err := roots.SigstoreInstance("github")
+	require.NoError(t, err)
+	require.Equal(t, "github", github.ID)
+
+	_, err = roots.SigstoreInstance("example-tsa")
+	require.ErrorContains(t, err, `"example-tsa" is not a sigstore instance`)
+	_, err = roots.SigstoreInstance("nope")
+	require.ErrorContains(t, err, "not found")
+
+	// The trusted root resolved by default is the one of the first
+	// sigstore instance.
+	tr, err := TrustedRoot(WithRoots(roots))
+	require.NoError(t, err)
+	require.NotEmpty(t, tr.FulcioCertificateAuthorities())
+
+	// A file of timestamp authorities has no sigstore instance.
+	data, err = os.ReadFile("testdata/roots-tsa-only.json")
+	require.NoError(t, err)
+	only, err := ParseRoots(data)
+	require.NoError(t, err)
+	require.Empty(t, only.SigstoreInstances())
+	_, err = only.SigstoreInstance("")
+	require.ErrorContains(t, err, "no sigstore instance")
+	_, err = TrustedRoot(WithRoots(only))
+	require.ErrorContains(t, err, "no sigstore instance")
+
+	var none *SigstoreRoots
+	require.Empty(t, none.SigstoreInstances())
+	_, err = none.SigstoreInstance("sigstore")
 	require.Error(t, err)
 }

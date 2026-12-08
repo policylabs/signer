@@ -59,8 +59,8 @@ func NewSigner() *Signer {
 	// root which is tested to ensure it is sign-capable
 	opts := options.DefaultSigner
 	roots, err := sigstore.ParseRoots(opts.SigstoreRootsData)
-	if err == nil && len(roots.Roots) > 0 {
-		opts.Instance = roots.Roots[0].Instance
+	if err == nil && len(roots.SigstoreInstances()) > 0 {
+		opts.Instance = roots.SigstoreInstances()[0].Instance
 	} else {
 		// This is a fatal err. This should never happen as the package embeds
 		// the roots information and we have unit tests to check they are valid
@@ -69,8 +69,8 @@ func NewSigner() *Signer {
 		errm := ""
 		if err != nil {
 			errm = fmt.Sprintf(" (%s)", err.Error())
-		} else if len(roots.Roots) == 0 {
-			errm = " (no roots defined)"
+		} else if len(roots.SigstoreInstances()) == 0 {
+			errm = " (no sigstore instance defined)"
 		}
 		logrus.Fatalf("failed parsing roots config%s", errm)
 	}

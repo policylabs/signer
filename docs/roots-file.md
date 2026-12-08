@@ -78,6 +78,13 @@ The entry must:
 - name timestamp authorities only in its `signing-config`, if it has
   one. Without one the authority is trusted but never asked.
 
+A timestamp authority is not a sigstore instance wherever it is in the
+file. Sigstore bundles are not verified against it, it is never the
+instance to sign with, though it comes first, and naming it as one
+(`--sigstore-instance`) is an error. A file of timestamp authorities
+alone has no sigstore instance: sigstore bundles are then
+`UNVERIFIABLE`, which is how to switch sigstore off.
+
 A file with an entry that breaks the rules of its kind, or with a kind
 that is not one of the two, does not load. The error names the entry.
 
