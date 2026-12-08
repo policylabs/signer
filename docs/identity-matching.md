@@ -402,8 +402,33 @@ sigstore nor SPIFFE. It is its own variant: a certificate from a private
 authority never satisfies a sigstore or a SPIFFE expectation, whatever
 names it carries.
 
-The identity type and its matching are in place. No verifier reports
-these identities yet.
+### Verifying
+
+`VerifyStatement` reports X.509 identities when the verifier trusts
+certificates of a PKI:
+
+```go
+v := signer.NewVerifier(func(o *options.Verifier) {
+    o.TrustedCertificatesPath = "pki-roots.pem"
+})
+res, err := v.VerifyStatement(artifact)
+```
+
+A bundle goes to the PKI verifier when its certificate is neither a
+sigstore certificate (it has no Fulcio extension) nor a SPIFFE SVID (it
+has no `spiffe://` URI). The trusted file holds roots, or intermediates
+to trust as they are; anything in it that is not a certificate is
+refused.
+
+The chain is validated at the time of the bundle's trusted timestamp, so
+a signature outlives its certificate. A bundle with no timestamp
+verifies while the certificate is valid, unless `RequireTimestamp` is
+set. A bundle whose timestamps cannot be validated is `UNVERIFIABLE`.
+Revocation is not checked.
+
+`VerifyBundle` and `VerifyParsedBundle` return the result of the
+sigstore API, which cannot describe these signers: for such a bundle
+they return an error that wraps `api.ErrUnverifiable`.
 
 ### Fields
 

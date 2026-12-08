@@ -10,10 +10,14 @@
 package verifier
 
 import (
+	"bytes"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -93,6 +97,93 @@ func New(opts Options) (*Verifier, error) {
 		}
 	}
 	return &Verifier{opts: opts}, nil
+}
+
+// NewFromOptions returns a Verifier that trusts the certificates the
+// options name, inline and in the file, with the loader for the trusted
+// material of timestamps. Anything in the PEM that is not a certificate
+// is an error, and so is naming none.
+func NewFromOptions(opts *options.PKIVerification, loader func() (root.TrustedMaterial, error)) (*Verifier, error) {
+	if opts == nil {
+		return nil, errors.New("pki verifier: no options")
+	}
+	trusted, err := parseCertificates(opts.TrustedCertificatesPEM)
+	if err != nil {
+		return nil, fmt.Errorf("pki verifier: reading trusted certificates: %w", err)
+	}
+	if opts.TrustedCertificatesPath != "" {
+		data, err := os.ReadFile(opts.TrustedCertificatesPath)
+		if err != nil {
+			return nil, fmt.Errorf("pki verifier: reading trusted certificates: %w", err)
+		}
+		fromFile, err := parseCertificates(data)
+		if err != nil {
+			return nil, fmt.Errorf("pki verifier: reading trusted certificates from %q: %w", opts.TrustedCertificatesPath, err)
+		}
+		if len(fromFile) == 0 {
+			return nil, fmt.Errorf("pki verifier: %q holds no certificate", opts.TrustedCertificatesPath)
+		}
+		trusted = append(trusted, fromFile...)
+	}
+	return New(Options{
+		TrustedCertificates: trusted,
+		TSAMaterialLoader:   loader,
+		RequireTimestamp:    opts.RequireTimestamp,
+	})
+}
+
+// parseCertificates reads the certificates of a PEM document. A block
+// that is not a certificate is refused: a file of trusted certificates
+// that holds something else is not what its owner thinks it is.
+func parseCertificates(data []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	for len(bytes.TrimSpace(data)) > 0 {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			return nil, errors.New("data is not PEM")
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("unexpected %q block: only certificates are expected", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing certificate: %w", err)
+		}
+		certs = append(certs, cert)
+	}
+	return certs, nil
+}
+
+// fulcioExtensions is the arc of the certificate extensions Fulcio
+// writes. A certificate that has one is a sigstore certificate.
+var fulcioExtensions = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1}
+
+// Handles reports whether the bundle is one for this verifier: it
+// carries a certificate that is neither a sigstore certificate (it has
+// no Fulcio extension) nor a SPIFFE SVID (it has no spiffe:// URI).
+// Those have verifiers of their own, which also check what makes them
+// what they are.
+func Handles(bndl *sbundle.Bundle) bool {
+	if bndl == nil || bndl.Bundle == nil {
+		return false
+	}
+	chain, err := certchain.FromBundle(bndl)
+	if err != nil {
+		return false
+	}
+	leaf := chain[0]
+	for _, uri := range leaf.URIs {
+		if strings.EqualFold(uri.Scheme, "spiffe") {
+			return false
+		}
+	}
+	for _, ext := range leaf.Extensions {
+		if len(ext.Id) > len(fulcioExtensions) && ext.Id[:len(fulcioExtensions)].Equal(fulcioExtensions) {
+			return false
+		}
+	}
+	return true
 }
 
 // tsaMaterial returns the trusted material for timestamps, loading it

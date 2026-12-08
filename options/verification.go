@@ -20,6 +20,7 @@ type Verification struct {
 	SigstoreVerification
 	KeyVerification
 	SpiffeVerification
+	PKIVerification
 
 	// Rekor gates the online verification of keyless DSSE envelopes
 	// against a transparency log.
@@ -122,6 +123,53 @@ type SpiffeVerification struct {
 	// on its cryptographic shape — useful for archival verification
 	// of bundles whose SVIDs have rotated.
 	SkipSVIDValidity bool
+}
+
+// PKIVerification carries the trust used to verify a bundle signed with
+// a key that a certificate from an organization's own PKI certifies.
+// PKI verification is enabled when it names at least one certificate.
+type PKIVerification struct {
+	// TrustedCertificatesPEM holds, in PEM, the certificates a chain may
+	// be validated to: the roots of the PKI, or intermediates trusted as
+	// they are. A signer is named under the key of each of them its
+	// chain passes through.
+	TrustedCertificatesPEM []byte
+
+	// TrustedCertificatesPath is the path to a PEM file of trusted
+	// certificates. They add to those in TrustedCertificatesPEM.
+	TrustedCertificatesPath string
+
+	// RequireTimestamp refuses a signature that carries no trusted
+	// timestamp. Without it such a signature verifies for as long as
+	// its certificate is valid.
+	RequireTimestamp bool
+}
+
+// WithPKITrustedCertificatesPEM sets the PEM-encoded certificates PKI
+// signers are validated to.
+func WithPKITrustedCertificatesPEM(pem []byte) VerificationOptFunc {
+	return func(v *Verification) error {
+		v.TrustedCertificatesPEM = pem
+		return nil
+	}
+}
+
+// WithPKITrustedCertificatesFile sets the path to a PEM file of the
+// certificates PKI signers are validated to.
+func WithPKITrustedCertificatesFile(path string) VerificationOptFunc {
+	return func(v *Verification) error {
+		v.TrustedCertificatesPath = path
+		return nil
+	}
+}
+
+// WithPKIRequireTimestamp refuses, or accepts again, PKI signatures
+// that carry no trusted timestamp.
+func WithPKIRequireTimestamp(require bool) VerificationOptFunc {
+	return func(v *Verification) error {
+		v.RequireTimestamp = require
+		return nil
+	}
 }
 
 // WithExpectedIdentity serts the ExpectedIssuer and ExptectedSan options
