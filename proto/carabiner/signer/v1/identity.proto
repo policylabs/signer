@@ -13,6 +13,7 @@ option go_package = "github.com/policylabs/signer/api/v1";
 //   b) A key
 //   c) A reference to an identity defined outside the policy
 //   d) A SPIFFE identity
+//   e) An X.509 identity: a certificate from an organization's PKI
 //
 // The variant fields describe the signer ("who").
 //
@@ -28,6 +29,7 @@ message Identity {
     optional IdentityKey key = 3;
     optional IdentityRef ref = 4;
     optional IdentitySpiffe spiffe = 5;
+    optional IdentityX509 x509 = 6;
 
     // Canonical policy-side matcher slice. Each Matcher targets a
     // sub-field of whichever variant is set. Verified-side Identity
@@ -112,3 +114,26 @@ message IdentitySpiffe {
     StringMatcher path_match         = 5;
 }
 
+// IdentityX509 represents a signer certified by a PKI that is neither
+// sigstore nor SPIFFE: a certificate an organization's own certificate
+// authority issued, validated to a root the verifier trusts.
+//
+// The signer is named by the root that vouches for it and by a name in
+// its certificate. A name means nothing without the authority that
+// issued it, and that authority is named by its key, which cannot be
+// imitated, not by its distinguished name, which anyone can copy.
+message IdentityX509 {
+    // Fingerprint of the public key of the root certificate the chain
+    // of the signer was validated to: the SHA-256 of its
+    // SubjectPublicKeyInfo. Verified signers carry the long form
+    // ("sha256:" and 64 hex characters). An expected identity may also
+    // use the short form, its first 32 characters.
+    string root = 1;
+
+    // A name the certificate of the signer carries, as "<kind>:<value>".
+    // The kind is that of a subject alternative name (dns, email, uri,
+    // ip) or cn, the common name of the subject, for a certificate that
+    // has no subject alternative name. A certificate with more than one
+    // name yields one identity for each.
+    string name = 2;
+}

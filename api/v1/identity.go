@@ -21,6 +21,7 @@ const (
 	identityTypeSigstore = "sigstore"
 	identityTypeKey      = "key"
 	identityTypeSpiffe   = "spiffe"
+	identityTypeX509     = "x509"
 )
 
 // NewIdentityFromPrincipal parses an Identity from its canonical principal
@@ -30,6 +31,7 @@ const (
 //	key::<type>::<id>
 //	ref:<id>
 //	spiffe://<trust-domain><path>
+//	x509::<root>::<kind>:<name>
 //
 // Strict: parenthetical annotations like "sigstore(regexp)::..." or
 // "sigstore(issuerMatch=exact)::..." are rejected — those carry matcher
@@ -78,6 +80,18 @@ func NewIdentityFromPrincipal(principal string) (*Identity, error) {
 			Key: &IdentityKey{
 				Id:   keyId,
 				Type: keyType,
+			},
+		}, nil
+	case identityTypeX509:
+		// The name is everything after the root: a name may hold "::".
+		root, name, ok := strings.Cut(identityString, "::")
+		if !ok {
+			return nil, fmt.Errorf("unable to parse x509 identity from principal string")
+		}
+		return &Identity{
+			X509: &IdentityX509{
+				Root: root,
+				Name: name,
 			},
 		}, nil
 	}
@@ -138,6 +152,8 @@ func NewIdentityFromSpec(spec string) (*Identity, error) {
 		return parseKeySpec(params, slots)
 	case identityTypeSpiffe:
 		return parseSpiffeSpec(params, slots)
+	case identityTypeX509:
+		return nil, fmt.Errorf("x509 identities take no matcher annotations, in spec %q", spec)
 	default:
 		return nil, fmt.Errorf("unknown identity type %q in spec %q", itype, spec)
 	}
@@ -168,6 +184,8 @@ func (i *Identity) Principal() string {
 		return fmt.Sprintf("ref:%s", i.GetRef().GetId())
 	case i.GetSpiffe() != nil:
 		return i.GetSpiffe().GetSvid()
+	case i.GetX509() != nil:
+		return fmt.Sprintf("x509::%s::%s", i.GetX509().GetRoot(), i.GetX509().GetName())
 	default:
 		return ""
 	}
@@ -199,6 +217,9 @@ func (i *Identity) Spec() string {
 		return spiffeSpec(i.GetSpiffe())
 	case i.GetRef() != nil:
 		return fmt.Sprintf("ref:%s", i.GetRef().GetId())
+	case i.GetX509() != nil:
+		// An X.509 identity has no matcher fields: its spec is its principal.
+		return i.Principal()
 	default:
 		return ""
 	}
@@ -551,6 +572,11 @@ func (i *Identity) Validate() error {
 		errs = append(errs, validateSpiffe(i.GetSpiffe())...)
 	}
 
+	if i.GetX509() != nil {
+		typesDefined = append(typesDefined, "x509")
+		errs = append(errs, validateX509(i.GetX509())...)
+	}
+
 	for idx, m := range i.GetMatchers() {
 		if err := validateMatcher(m); err != nil {
 			errs = append(errs, fmt.Errorf("matchers[%d]: %w", idx, err))
@@ -558,7 +584,7 @@ func (i *Identity) Validate() error {
 	}
 
 	if len(typesDefined) == 0 {
-		errs = append(errs, errors.New("at least one type of identity must be set (sigstore, key, ref or spiffe)"))
+		errs = append(errs, errors.New("at least one type of identity must be set (sigstore, key, ref, spiffe or x509)"))
 	}
 
 	if len(typesDefined) > 1 {

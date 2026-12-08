@@ -173,6 +173,8 @@ func variantCheck(id *Identity) (func(*Identity) bool, bool) {
 		return keyCheck(id.GetKey())
 	case id.GetSpiffe() != nil:
 		return spiffeCheck(id.GetSpiffe())
+	case id.GetX509() != nil:
+		return x509Check(id.GetX509())
 	}
 	return nil, false
 }
@@ -516,6 +518,17 @@ func resolveIdentityField(signer *Identity, field string) (string, bool) {
 				return "", false
 			}
 			return id.Path(), true
+		}
+	case identityTypeX509:
+		x := signer.GetX509()
+		if x == nil {
+			return "", false
+		}
+		switch name {
+		case "root":
+			return x.GetRoot(), true
+		case "name":
+			return x.GetName(), true
 		}
 	}
 	return "", false
