@@ -167,6 +167,11 @@ SSH keys sign and verify in the SSH signature format, the one `ssh-keygen -Y
 sign` produces. The private key can be read from a file or stay in an SSH
 agent. See [docs/ssh-keys.md](docs/ssh-keys.md).
 
+A key can also sign with a certificate that an organization's own PKI
+issued to it, and a verifier that trusts the PKI checks the signature
+and names the signer as the certificate does. See
+[docs/pki.md](docs/pki.md).
+
 ## Status
 
 The library has simple signing functions to sign and verify attestations and
