@@ -655,6 +655,12 @@ func validateKey(k *IdentityKey) []error {
 	if k.GetId() == "" && k.GetData() == "" && k.GetIdMatch() == nil {
 		errs = append(errs, errors.New("key identity requires id, data, or id_match"))
 	}
+	if classifyKeyID(strings.TrimSpace(k.GetId())) == keyIDMalformed {
+		errs = append(errs, fmt.Errorf("id %q is not a sha256 fingerprint", k.GetId()))
+	}
+	if classifyKeyID(strings.TrimSpace(k.GetSigningFingerprint())) == keyIDMalformed {
+		errs = append(errs, fmt.Errorf("signing_fingerprint %q is not a sha256 fingerprint", k.GetSigningFingerprint()))
+	}
 	if m := k.GetIdMatch(); m != nil {
 		if err := validateStringMatcher(m); err != nil {
 			errs = append(errs, fmt.Errorf("id_match: %w", err))

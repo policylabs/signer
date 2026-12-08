@@ -253,9 +253,11 @@ anything.
 String comparisons on legacy `Id` and `SigningFingerprint` are
 **case-insensitive** (hex fingerprints appear in both cases), with one
 exception: SSH fingerprints (`SHA256:…`) are base64, where case carries
-information, so when either side is one the comparison is **exact**.
-The `SHA256:` prefix is part of the comparison, and a fingerprint
-written with a lowercase prefix never matches.
+information, so the hash of one is compared **exactly**. The `SHA256:`
+label only names the algorithm and is accepted in any case. An id with
+the label and anything but a hash after it matches nothing and fails
+validation. [principals.md](principals.md#key-fingerprints) describes
+the forms an id takes and how they are told apart.
 `StringMatcher` case-insensitivity is opt-in via the
 `case_insensitive` flag.
 

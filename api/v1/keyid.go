@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: Copyright 2026 Carabiner Systems, Inc
+// SPDX-License-Identifier: Apache-2.0
+
+package v1
+
+import "strings"
+
+// keyIDKind is the kind of fingerprint a key id is. Nothing in an id
+// says it: its shape does. See docs/principals.md.
+type keyIDKind int
+
+const (
+	// keyIDOther is an id of no known shape. It is compared as written,
+	// without regard to case.
+	keyIDOther keyIDKind = iota
+
+	// keyIDLong is the hash of the standard encoding of a key: the
+	// algorithm label and the hash in hexadecimal.
+	keyIDLong
+
+	// keyIDShort is the first 32 hexadecimal characters of the long
+	// SHA-256 fingerprint.
+	keyIDShort
+
+	// keyIDLegacy is the 16 hexadecimal characters older versions
+	// computed for a key.
+	keyIDLegacy
+
+	// keyIDSSH is the fingerprint of an SSH key: the algorithm label and
+	// the hash in unpadded base64.
+	keyIDSSH
+
+	// keyIDGPG is the fingerprint of a GPG key in hexadecimal.
+	keyIDGPG
+
+	// keyIDMalformed is an id that carries an algorithm label and
+	// something that is not a hash of that algorithm.
+	keyIDMalformed
+)
+
+const (
+	// keyIDLabel names the hash algorithm of a labeled key id. It is
+	// recognized in any case: OpenSSH writes it in uppercase.
+	keyIDLabel = "sha256:"
+
+	// A SHA-256 hash is 64 characters in hexadecimal and 43 in unpadded
+	// base64, which is what tells a long fingerprint from an SSH one.
+	keyIDLongLen = 64
+	keyIDSSHLen  = 43
+
+	keyIDGPGLen    = 40
+	keyIDShortLen  = 32
+	keyIDLegacyLen = 16
+)
+
+// splitKeyID separates the algorithm label of a key id from what
+// follows it. An id without a label is returned whole.
+func splitKeyID(id string) (value string, labeled bool) {
+	if len(id) >= len(keyIDLabel) && strings.EqualFold(id[:len(keyIDLabel)], keyIDLabel) {
+		return id[len(keyIDLabel):], true
+	}
+	return id, false
+}
+
+// classifyKeyID tells which kind of fingerprint a key id is.
+func classifyKeyID(id string) keyIDKind {
+	value, labeled := splitKeyID(id)
+	if labeled {
+		switch {
+		case len(value) == keyIDLongLen && isHex(value):
+			return keyIDLong
+		case len(value) == keyIDSSHLen && isRawBase64(value):
+			return keyIDSSH
+		default:
+			return keyIDMalformed
+		}
+	}
+	if !isHex(value) {
+		return keyIDOther
+	}
+	switch len(value) {
+	case keyIDGPGLen:
+		return keyIDGPG
+	case keyIDShortLen:
+		return keyIDShort
+	case keyIDLegacyLen:
+		return keyIDLegacy
+	default:
+		return keyIDOther
+	}
+}
+
+// keyIDsEqual compares two key ids or fingerprints.
+//
+// Most ids are hexadecimal (a long, short or legacy fingerprint, a GPG
+// one) and compare without regard to case. SSH fingerprints are base64,
+// where case carries information, so the hash of one is compared
+// exactly. The algorithm label only names the algorithm and compares in
+// any case. A malformed id equals nothing, itself included.
+func keyIDsEqual(a, b string) bool {
+	kindA, kindB := classifyKeyID(a), classifyKeyID(b)
+	if kindA == keyIDMalformed || kindB == keyIDMalformed {
+		return false
+	}
+	if kindA == keyIDSSH || kindB == keyIDSSH {
+		if kindA != kindB {
+			return false
+		}
+		valueA, _ := splitKeyID(a)
+		valueB, _ := splitKeyID(b)
+		return valueA == valueB
+	}
+	return strings.EqualFold(a, b)
+}
+
+func isHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isRawBase64 reports whether s is written in the alphabet of standard
+// base64, without padding.
+func isRawBase64(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '+', r == '/':
+		default:
+			return false
+		}
+	}
+	return true
+}

@@ -212,8 +212,9 @@ as the line of the `.pub` file:
 
 Two things to keep in mind:
 
-- **The fingerprint is case-sensitive.** It is base64, not hex, so it
-  is compared exactly, `SHA256:` prefix included. See
+- **The fingerprint is case-sensitive.** It is base64, not hex, so the
+  hash is compared exactly. The `SHA256:` label in front of it is
+  accepted in any case. See
   [identity-matching.md](identity-matching.md#matching-rules).
 - **The comment is not an identity.** The name or email address at the
   end of a `.pub` line is not part of the key and nothing vouches for
