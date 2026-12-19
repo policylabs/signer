@@ -209,10 +209,12 @@ func (sv *SignatureVerification) MatchesSigstoreIdentity(id *IdentitySigstore) b
 // precompiles any regex patterns so failures surface before the signer
 // loop.
 func sigstoreCheck(id *IdentitySigstore) (func(*Identity) bool, bool) {
+	// The scheme of an identity has no case: the expected identity and
+	// the signer's are compared with theirs in lower case.
 	issuerLegacy := id.GetIssuer()
-	identityLegacy := id.GetIdentity()
+	identityLegacy := foldScheme(id.GetIdentity())
 	issuerMatch := id.GetIssuerMatch()
-	identityMatch := id.GetIdentityMatch()
+	identityMatch := foldSchemeMatcher(id.GetIdentityMatch())
 	extensions := extensionMatchers(id)
 
 	useLegacy := issuerLegacy != "" || identityLegacy != ""
@@ -252,7 +254,7 @@ func sigstoreCheck(id *IdentitySigstore) (func(*Identity) bool, bool) {
 			return false
 		}
 		signerIssuer := ss.GetIssuer()
-		signerIdentity := ss.GetIdentity()
+		signerIdentity := foldScheme(ss.GetIdentity())
 
 		if issuerLegacy != "" {
 			if regexpMode {
@@ -448,7 +450,17 @@ func outerMatchersPass(signer *Identity, matchers []*Matcher) bool {
 		}
 		switch kind := m.GetKind().(type) {
 		case *Matcher_String_:
-			if kind.String_ == nil || !matchString(kind.String_, value) {
+			if kind.String_ == nil {
+				return false
+			}
+			matcher := kind.String_
+			switch m.GetField() {
+			case identityTypeSigstore + "." + sigstoreFieldIdentity:
+				value, matcher = foldScheme(value), foldSchemeMatcher(matcher)
+			case fieldPrincipal:
+				value, matcher = foldPrincipalScheme(value), foldPrincipalMatcher(matcher)
+			}
+			if !matchString(matcher, value) {
 				return false
 			}
 		default:
@@ -465,7 +477,7 @@ func outerMatchersPass(signer *Identity, matchers []*Matcher) bool {
 // is a different variant or the requested sub-field is unknown. SPIFFE's
 // trust_domain and path are virtual — derived by parsing the signer's svid.
 func resolveIdentityField(signer *Identity, field string) (string, bool) {
-	if field == "principal" {
+	if field == fieldPrincipal {
 		return signer.Principal(), true
 	}
 	variant, name, ok := strings.Cut(field, ".")
